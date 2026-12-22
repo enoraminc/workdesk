@@ -9,6 +9,7 @@ import {
   changeMemberRole,
   createOrganization,
   getOrganization,
+  leaveOrganization,
   listMembers,
   removeMember,
   type Actor,
@@ -96,9 +97,11 @@ describe("the database alone", () => {
     expect(await refusal(execute(team.technician, giveAway))).toBe("42501");
   });
 
-  it("ignores a manager who promotes themselves", async () => {
-    const promote = sql`UPDATE memberships SET role = 'owner' WHERE user_id = ${team.manager.userId}`;
-    expect(await execute(team.manager, promote)).toBe(0);
+  it("refuses a manager who promotes themselves, even on the way out", async () => {
+    for (const change of [sql`role = 'owner'`, sql`role = 'owner', active = false`]) {
+      const promote = sql`UPDATE memberships SET ${change} WHERE user_id = ${team.manager.userId}`;
+      expect(await refusal(execute(team.manager, promote))).toBe("42501");
+    }
     expect((await getOrganization(db.app, team.manager)).role).toBe("manager");
   });
 
@@ -174,6 +177,27 @@ describe("membership changes", () => {
 
     const next = await createOrder(db.app, crew.owner);
     expect(await refusal(assignWorkOrder(db.app, crew.owner, next, crew.technician.userId))).toBe("WD003");
+  });
+
+  it("let people leave on their own, under the same rules", async () => {
+    const crew = await createTeam(db.app, "quitters");
+    const order = await createOrder(db.app, crew.owner, { assigneeId: crew.technician.userId });
+    expect(await refusal(leaveOrganization(db.app, crew.technician))).toBe("WD002");
+    await changeStatus(db.app, crew.manager, order, "cancelled");
+    await leaveOrganization(db.app, crew.technician);
+    expect(await refusal(getOrganization(db.app, crew.technician))).toBe("not_found");
+    expect(await refusal(leaveOrganization(db.app, crew.owner))).toBe("WD001");
+    expect((await listActivity(db.app, crew.owner)).entries[0]).toMatchObject({
+      action: "member.left",
+      actor_name: "quitters-technician",
+    });
+  });
+
+  it("limit one person to 20 email lookups an hour", async () => {
+    const crew = await createTeam(db.app, "curious"); // two of the owner's lookups
+    const lookUp = () => refusal(addMember(db.app, crew.owner, { email: "nobody@example.com", role: "manager" }));
+    for (let i = 0; i < 18; i++) expect(await lookUp()).toBe("invalid");
+    expect(await lookUp()).toBe("rate_limited");
   });
 
   it("restore a removed member with the new role", async () => {

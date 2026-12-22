@@ -2,7 +2,7 @@
 --
 -- Entries are written by triggers, so a change and its entry are always in the
 -- same transaction and no code path can forget one. The app role may only read:
--- it has no INSERT, UPDATE or DELETE here, so it cannot forge or alter history.
+-- it has no INSERT, UPDATE or DELETE here, and cannot call the functions that do.
 
 CREATE TABLE activity (
   org_id      uuid NOT NULL,
@@ -26,8 +26,8 @@ CREATE POLICY definer_appends ON activity FOR INSERT TO workdesk_owner
 
 GRANT SELECT ON activity TO workdesk_app;
 
--- Stops everyone, table owner and superuser included, short of someone who
--- first drops this trigger.
+-- A second barrier, against mistakes by people with more rights than the app. It
+-- does not stop an administrator who means to: they can switch triggers off.
 CREATE FUNCTION refuse_activity_change() RETURNS trigger
   LANGUAGE plpgsql
   AS $$
@@ -46,8 +46,6 @@ CREATE FUNCTION log_activity(action text, subject_id uuid, detail jsonb) RETURNS
     INSERT INTO workdesk.activity (org_id, actor_id, action, subject_id, detail)
     VALUES (workdesk.current_org_id(), workdesk.current_user_id(), $1, $2, $3)
   $$;
--- Only the trigger functions below, which run as the owner, may call it.
-REVOKE EXECUTE ON FUNCTION log_activity(text, uuid, jsonb) FROM PUBLIC;
 
 -- Creating an organization also makes its creator the first owner. The app role
 -- has no other way to add itself to an organization.
@@ -81,7 +79,10 @@ BEGIN
       jsonb_build_object('from', OLD.role, 'to', NEW.role));
   END IF;
   IF NEW.active <> OLD.active THEN
-    PERFORM log_activity(CASE WHEN NEW.active THEN 'member.restored' ELSE 'member.removed' END,
+    PERFORM log_activity(
+      CASE WHEN NEW.active THEN 'member.restored'
+           WHEN NEW.user_id = current_user_id() THEN 'member.left'
+           ELSE 'member.removed' END,
       NEW.user_id, '{}');
   END IF;
   RETURN NULL;

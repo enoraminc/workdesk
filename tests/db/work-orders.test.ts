@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WorkOrderFilter } from "@/domain/input";
 import type { Status } from "@/domain/status";
+import { sql } from "@/server/db/sql";
+import { removeMember } from "@/server/organizations";
 import { assignWorkOrder, changeStatus, getWorkOrder, listWorkOrders } from "@/server/work-orders";
 import { createOrder, createTeam, refusal, type Team } from "../helpers/fixtures";
 import { openTestDatabase, type TestDatabase } from "../helpers/test-database";
@@ -41,7 +43,25 @@ describe("status changes", () => {
     expect(await refusal(assignWorkOrder(db.app, team.manager, id, null))).toBe("conflict");
   });
 
-  it("let only one of two racing requests win", async () => {
+  it("reopen to in progress, or to open with nobody assigned if the assignee has left", async () => {
+    const crew = await createTeam(db.app, "reopen");
+    const id = await createOrder(db.app, crew.owner, { assigneeId: crew.technician.userId });
+    for (const to of ["in_progress", "done"] as const) await changeStatus(db.app, crew.technician, id, to);
+    expect(await changeStatus(db.app, crew.manager, id, "in_progress")).toBe("in_progress");
+    await changeStatus(db.app, crew.manager, id, "done");
+    await removeMember(db.app, crew.owner, crew.technician.userId);
+
+    // The database refuses the plain way, whatever the service does.
+    const plain = db.app.transaction(crew.manager, (tx) =>
+      tx.execute(sql`UPDATE work_orders SET status = 'in_progress' WHERE id = ${id}`),
+    );
+    expect(await refusal(plain)).toBe("WD003");
+    expect(await changeStatus(db.app, crew.manager, id, "in_progress")).toBe("open");
+    expect(await getWorkOrder(db.app, crew.manager, id)).toMatchObject({ status: "open", assignee_id: null });
+  });
+
+  // On PGlite these run one after the other. server.test.ts makes them overlap.
+  it("let only one of two requests for the same change win", async () => {
     const id = await createOrder(db.app, team.manager, { assigneeId: team.technician.userId });
     const outcomes = await Promise.all([
       refusal(changeStatus(db.app, team.technician, id, "in_progress")),

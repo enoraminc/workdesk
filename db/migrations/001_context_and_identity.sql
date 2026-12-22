@@ -79,9 +79,11 @@ ALTER TABLE users FORCE ROW LEVEL SECURITY;
 CREATE POLICY register_self ON users FOR INSERT TO workdesk_app
   WITH CHECK (id = current_user_id());
 
+GRANT EXECUTE ON FUNCTION current_user_id(), current_org_id(), current_lookup_email(), current_session_hash()
+  TO workdesk_app;
 GRANT SELECT, INSERT ON users TO workdesk_app;
 GRANT SELECT, INSERT ON credentials TO workdesk_app;
-GRANT UPDATE (totp_secret, totp_confirmed_at, totp_last_used_step) ON credentials TO workdesk_app;
+GRANT UPDATE (password_hash, totp_secret, totp_confirmed_at, totp_last_used_step) ON credentials TO workdesk_app;
 GRANT SELECT, INSERT, DELETE ON sessions TO workdesk_app;
 GRANT UPDATE (last_seen_at) ON sessions TO workdesk_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON rate_limits TO workdesk_app;

@@ -143,8 +143,9 @@ export async function assignWorkOrder(
   });
 }
 
-export async function changeStatus(db: Database, actor: Actor, id: string, to: Status): Promise<void> {
-  await inOrganization(db, actor, async (tx, role) => {
+/** Returns the status the work order ended up in, which can differ when reopening. */
+export async function changeStatus(db: Database, actor: Actor, id: string, to: Status): Promise<Status> {
+  return inOrganization(db, actor, async (tx, role) => {
     const order = await lockWorkOrder(tx, actor, id);
     if (!transitionsFrom(order.status, role).some((transition) => transition.to === to)) {
       throw new AppError(
@@ -155,10 +156,18 @@ export async function changeStatus(db: Database, actor: Actor, id: string, to: S
     if (to === "in_progress" && order.assignee_id === null) {
       throw new AppError("conflict", "Assign someone before starting work.");
     }
+    if (order.status === "done" && (await hasLeft(tx, actor, order.assignee_id))) {
+      await tx.execute(
+        sql`UPDATE work_orders SET status = 'open', assignee_id = NULL, updated_at = now()
+            WHERE org_id = ${actor.orgId} AND id = ${id}`,
+      );
+      return "open";
+    }
     await tx.execute(
       sql`UPDATE work_orders SET status = ${to}, updated_at = now()
           WHERE org_id = ${actor.orgId} AND id = ${id}`,
     );
+    return to;
   });
 }
 
@@ -176,6 +185,16 @@ export async function addNote(db: Database, actor: Actor, workOrderId: string, b
           VALUES (${actor.orgId}, ${randomUUID()}, ${workOrderId}, ${actor.userId}, ${body})`,
     );
   });
+}
+
+/** Takes the membership lock first, so the answer stays true until commit. */
+async function hasLeft(tx: Transaction, actor: Actor, userId: string | null): Promise<boolean> {
+  await tx.execute(sql`SELECT lock_membership(${actor.orgId}::uuid)`);
+  const member = await tx.maybeRow(
+    z.object({ active: z.boolean() }),
+    sql`SELECT active FROM memberships WHERE org_id = ${actor.orgId} AND user_id = ${userId}`,
+  );
+  return member?.active === false;
 }
 
 /** Holds the row until commit, so two status changes cannot pass each other. */

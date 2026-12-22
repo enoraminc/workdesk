@@ -7,7 +7,16 @@ import { adminConnection, wrapPGlite } from "@/server/db/pglite";
 import { connectPostgres } from "@/server/db/postgres";
 
 /** `app` is what the web app gets. `admin` is for arranging and inspecting. */
-export type TestDatabase = { app: Database; admin: AdminConnection; close(): Promise<void> };
+export type TestDatabase = {
+  app: Database;
+  admin: AdminConnection;
+  /** Only on a real server: how to open more connections to the same database. */
+  urls?: { app: string; admin: string };
+  close(): Promise<void>;
+};
+
+/** Embedded Postgres has a single connection, so nothing can race there. */
+export const onServer = !!process.env.TEST_DATABASE_URL;
 
 /**
  * A new, migrated, empty database. Embedded by default; on a real server when
@@ -49,6 +58,7 @@ async function openOnServer(adminUrl: string): Promise<TestDatabase> {
   return {
     app,
     admin,
+    urls: { app: appUrl.href, admin: withDatabase(adminUrl, name) },
     async close() {
       await app.close();
       await client.end();

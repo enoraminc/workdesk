@@ -7,7 +7,7 @@ import { Sql, sql } from "@/server/db/sql";
 import { getOrganization, listMembers, listOrganizations } from "@/server/organizations";
 import { addNote, assignWorkOrder, changeStatus, getWorkOrder } from "@/server/work-orders";
 import { createOrder, createTeam, createUser, refusal, type Team } from "../helpers/fixtures";
-import { openTestDatabase, type TestDatabase } from "../helpers/test-database";
+import { onServer, openTestDatabase, type TestDatabase } from "../helpers/test-database";
 
 // Two organizations with the same shape. Everything here is one trying to
 // reach the other. Most queries are raw SQL on purpose: these tests are about
@@ -221,7 +221,8 @@ describe("references between tenant tables", () => {
 describe("the transaction context", () => {
   // Every transaction sets every value, so leftovers would be overwritten. They
   // must not exist in the first place. The embedded database has one connection,
-  // shared with `admin`, which makes leftovers visible there.
+  // shared with `admin`, which makes leftovers visible there. server.test.ts
+  // does the same for a connection pool.
   const leftovers = () =>
     db.admin.query(
       `SELECT coalesce(current_setting('app.user_id', true), '') AS user_id,
@@ -229,12 +230,12 @@ describe("the transaction context", () => {
       [],
     );
 
-  it("does not outlive its transaction", async () => {
+  it.skipIf(onServer)("does not outlive its transaction", async () => {
     await rows(north.owner, everythingIn("work_orders"));
     expect(await leftovers()).toEqual([{ user_id: "", org_id: "" }]);
   });
 
-  it("does not outlive a failed transaction", async () => {
+  it.skipIf(onServer)("does not outlive a failed transaction", async () => {
     await expect(execute(north.owner, sql`SELECT 1 / 0`)).rejects.toThrow("division by zero");
     expect(await leftovers()).toEqual([{ user_id: "", org_id: "" }]);
   });

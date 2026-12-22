@@ -27,6 +27,7 @@ const Entry = z.intersection(
       detail: z.object({ from: z.enum(ROLES), to: z.enum(ROLES) }),
     }),
     z.object({ action: z.literal("member.removed"), detail: z.object({}) }),
+    z.object({ action: z.literal("member.left"), detail: z.object({}) }),
     z.object({ action: z.literal("member.restored"), detail: z.object({}) }),
     z.object({ action: z.literal("work_order.created"), detail: z.object({ title: z.string() }) }),
     z.object({ action: z.literal("work_order.assigned"), detail: z.object({}) }),
@@ -57,6 +58,7 @@ export async function listActivity(
           LEFT JOIN users person ON person.id =
             CASE a.action
               WHEN 'work_order.assigned' THEN (a.detail ->> 'to')::uuid
+              WHEN 'work_order.created' THEN (a.detail ->> 'assignee')::uuid
               ELSE a.subject_id
             END
           LEFT JOIN work_orders w ON w.org_id = a.org_id AND w.id = a.subject_id

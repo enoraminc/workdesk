@@ -92,20 +92,32 @@ GRANT SELECT, INSERT ON work_orders, notes TO workdesk_app;
 GRANT UPDATE (status, assignee_id, updated_at) ON work_orders TO workdesk_app;
 
 
--- Membership rules that must hold even when two requests race. Both triggers
--- take the same per-organization lock, so they see each other's result.
+-- Membership rules that must hold even when two requests race.
+--
+-- Both triggers first take the same per-organization lock. While waiting for it,
+-- the caller may have lost the role that the policies saw when the statement
+-- began, and with it the view of the rows checked below. So each trigger looks
+-- the role up again once it has the lock.
 -- The app maps these error codes to messages in src/server/errors.ts.
 
 CREATE FUNCTION lock_membership(org uuid) RETURNS void
   LANGUAGE sql
   AS $$ SELECT pg_advisory_xact_lock(hashtextextended('workdesk.membership:' || org::text, 0)) $$;
+GRANT EXECUTE ON FUNCTION lock_membership(uuid) TO workdesk_app;
 
 CREATE FUNCTION guard_membership_change() RETURNS trigger
   LANGUAGE plpgsql
   SET search_path = workdesk, pg_temp
   AS $$
+DECLARE
+  caller_role text;
+  leaving boolean := OLD.user_id = current_user_id() AND NOT NEW.active AND NEW.role = OLD.role;
 BEGIN
   PERFORM lock_membership(OLD.org_id);
+  caller_role := active_role();
+  IF caller_role IS NULL OR (caller_role <> 'owner' AND NOT leaving) THEN
+    RAISE EXCEPTION 'only an owner may change memberships' USING ERRCODE = 'insufficient_privilege';
+  END IF;
 
   IF OLD.active AND OLD.role = 'owner' AND NOT (NEW.active AND NEW.role = 'owner')
      AND NOT EXISTS (
@@ -131,16 +143,24 @@ $$;
 CREATE TRIGGER guard_membership_change BEFORE UPDATE ON memberships
   FOR EACH ROW EXECUTE FUNCTION guard_membership_change();
 
+-- Also runs on status changes, because reopening finished work makes its old
+-- assignee responsible again.
 CREATE FUNCTION guard_assignee() RETURNS trigger
   LANGUAGE plpgsql
   SET search_path = workdesk, pg_temp
   AS $$
+DECLARE
+  caller_role text;
 BEGIN
-  IF NEW.assignee_id IS NULL THEN
-    RETURN NEW;
-  END IF;
   PERFORM lock_membership(NEW.org_id);
-  IF EXISTS (
+  caller_role := active_role();
+  IF caller_role IS NULL
+     OR (caller_role = 'technician' AND NEW.assignee_id IS DISTINCT FROM current_user_id())
+  THEN
+    RAISE EXCEPTION 'not allowed to change this work order' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  IF NEW.status NOT IN ('done', 'cancelled') AND EXISTS (
        SELECT FROM memberships m
        WHERE m.org_id = NEW.org_id AND m.user_id = NEW.assignee_id AND NOT m.active
      )
@@ -150,5 +170,5 @@ BEGIN
   RETURN NEW;
 END
 $$;
-CREATE TRIGGER guard_assignee BEFORE INSERT OR UPDATE OF assignee_id ON work_orders
+CREATE TRIGGER guard_assignee BEFORE INSERT OR UPDATE OF assignee_id, status ON work_orders
   FOR EACH ROW EXECUTE FUNCTION guard_assignee();

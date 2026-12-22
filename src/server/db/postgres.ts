@@ -19,6 +19,10 @@ export async function connectPostgres(connectionString: string): Promise<Databas
     throw error;
   }
 
+  return wrapPool(pool);
+}
+
+export function wrapPool(pool: pg.Pool): Database {
   return {
     async transaction(context, work) {
       const client = await pool.connect();

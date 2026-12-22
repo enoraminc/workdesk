@@ -23,3 +23,15 @@ GRANT workdesk_owner TO CURRENT_USER;
 
 CREATE SCHEMA IF NOT EXISTS workdesk AUTHORIZATION workdesk_owner;
 GRANT USAGE ON SCHEMA workdesk TO workdesk_app;
+
+-- Postgres lets everyone call a new function unless told otherwise. Here that
+-- would let the app attach the owner's trigger functions to a table of its own.
+-- So functions start closed, and each one the app needs is granted by name.
+ALTER DEFAULT PRIVILEGES FOR ROLE workdesk_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+
+-- For the same reason the app gets no temporary tables.
+DO $$
+BEGIN
+  EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
+END
+$$;

@@ -35,6 +35,7 @@ CREATE FUNCTION active_role() RETURNS text
       AND user_id = workdesk.current_user_id()
       AND active
   $$;
+GRANT EXECUTE ON FUNCTION active_role() TO workdesk_app;
 
 
 ALTER TABLE memberships ENABLE ROW LEVEL SECURITY;
@@ -54,6 +55,12 @@ CREATE POLICY owner_adds ON memberships FOR INSERT TO workdesk_app
 CREATE POLICY owner_changes ON memberships FOR UPDATE TO workdesk_app
   USING (org_id = current_org_id() AND (SELECT active_role()) = 'owner')
   WITH CHECK (org_id = current_org_id() AND (SELECT active_role()) = 'owner');
+
+-- Anyone may end their own membership, and change nothing else about it.
+-- guard_membership_change in 003 makes sure the role stays as it was.
+CREATE POLICY leave ON memberships FOR UPDATE TO workdesk_app
+  USING (org_id = current_org_id() AND user_id = current_user_id() AND (SELECT active_role()) IS NOT NULL)
+  WITH CHECK (org_id = current_org_id() AND user_id = current_user_id() AND NOT active);
 
 
 ALTER TABLE organizations ENABLE ROW LEVEL SECURITY;

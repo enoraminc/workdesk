@@ -3,6 +3,7 @@ import { z } from "zod";
 import { can, ROLES, type Permission, type Role } from "@/domain/roles";
 import type { Database, Transaction } from "./db/database";
 import { sql } from "./db/sql";
+import { countAttempt, type Limit } from "./auth/rate-limit";
 import { AppError } from "./errors";
 
 /** The signed-in user, acting in one organization. Neither is trusted yet. */
@@ -91,16 +92,27 @@ export async function listMembers(db: Database, actor: Actor): Promise<Member[]>
   );
 }
 
-/** Adds someone who already has an account, or restores a removed member. */
+/** Looking up an email tells whether it has an account, so it is not unlimited. */
+const LOOKUPS: Limit = { name: "member-lookup", attempts: 20, minutes: 60 };
+
+/**
+ * Adds someone who already has an account, or restores a removed member.
+ * Returns whose account it was. Emails are not verified, so whoever adds a
+ * person should check that this is who they expected.
+ */
 export async function addMember(
   db: Database,
   actor: Actor,
   input: { email: string; role: Role },
-): Promise<void> {
+): Promise<{ name: string; since: Date }> {
   await inOrganization(db, actor, (_, role) => Promise.resolve(requirePermission(role, "members.manage")));
+  await countAttempt(db, LOOKUPS, actor.userId);
 
   const user = await db.transaction({ lookupEmail: input.email }, (tx) =>
-    tx.maybeRow(z.object({ id: z.uuid() }), sql`SELECT id FROM users WHERE email = ${input.email}`),
+    tx.maybeRow(
+      z.object({ id: z.uuid(), display_name: z.string(), created_at: z.date() }),
+      sql`SELECT id, display_name, created_at FROM users WHERE email = ${input.email}`,
+    ),
   );
   if (!user) {
     throw new AppError("invalid", "No account uses that email. Ask the person to sign up first.");
@@ -115,6 +127,7 @@ export async function addMember(
     );
     if (added === 0) throw new AppError("conflict", "That person is already a member.");
   });
+  return { name: user.display_name, since: user.created_at };
 }
 
 export async function changeMemberRole(
@@ -123,6 +136,15 @@ export async function changeMemberRole(
   input: { userId: string; role: Role },
 ): Promise<void> {
   await updateMember(db, actor, sql`role = ${input.role}`, input.userId);
+}
+
+/** Everyone may leave, on the same conditions as being removed. */
+export async function leaveOrganization(db: Database, actor: Actor): Promise<void> {
+  await inOrganization(db, actor, (tx) =>
+    tx.execute(
+      sql`UPDATE memberships SET active = false WHERE org_id = ${actor.orgId} AND user_id = ${actor.userId}`,
+    ),
+  );
 }
 
 export async function removeMember(db: Database, actor: Actor, userId: string): Promise<void> {

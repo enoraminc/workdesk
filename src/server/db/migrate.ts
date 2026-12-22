@@ -44,7 +44,12 @@ export async function migrate(
       const checksum = createHash("sha256").update(text).digest("hex");
       const previous = done.get(name);
       if (previous === checksum) continue;
-      if (previous) throw new Error(`${name} was edited after it was applied. Add a new migration.`);
+      if (previous) {
+        throw new Error(
+          `${name} was edited after it was applied. Add a new migration, ` +
+            "or run `npm run db:reset` if this is only your local database.",
+        );
+      }
 
       await admin.run("BEGIN");
       try {

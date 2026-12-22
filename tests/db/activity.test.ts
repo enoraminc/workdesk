@@ -40,6 +40,12 @@ describe("the activity log", () => {
     expect(JSON.stringify(entries)).not.toContain("Private detail");
   });
 
+  it("names the first assignee of a new work order", async () => {
+    await createOrder(db.app, team.owner, { assigneeId: team.technician.userId });
+    const [entry] = (await listActivity(db.app, team.owner)).entries;
+    expect(entry).toMatchObject({ action: "work_order.created", person_name: "logged-technician" });
+  });
+
   it("has no entry for a change that was rolled back", async () => {
     const id = await createOrder(db.app, team.owner);
     const before = await actions();

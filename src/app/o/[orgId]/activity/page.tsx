@@ -19,7 +19,7 @@ export default async function ActivityPage({ params, searchParams }: PageProps<"
   return (
     <>
       <h1>Activity</h1>
-      <p className="hint">Every change in this organization, newest first. Entries cannot be edited or deleted.</p>
+      <p className="hint">Every change in this organization, newest first. Workdesk has no way to edit or delete an entry.</p>
       <ol className="activity">
         {entries.map((entry) => (
           <li key={entry.id}>
@@ -51,10 +51,17 @@ function describe(entry: ActivityEntry, orgId: string): ReactNode {
       return `changed ${person} from ${ROLE_LABELS[entry.detail.from].toLowerCase()} to ${ROLE_LABELS[entry.detail.to].toLowerCase()}`;
     case "member.removed":
       return `removed ${person}`;
+    case "member.left":
+      return "left";
     case "member.restored":
       return `added ${person} back`;
     case "work_order.created":
-      return <>created {order}: {entry.detail.title}</>;
+      return (
+        <>
+          created {order}
+          {person && ` for ${person}`}: {entry.detail.title}
+        </>
+      );
     case "work_order.assigned":
       return person ? <>assigned {order} to {person}</> : <>unassigned {order}</>;
     case "work_order.status_changed":
