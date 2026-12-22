@@ -18,8 +18,8 @@
   --on-accent: light-dark(#ffffff, #06211e);
   --urgent: light-dark(#a02c05, #ffa07a);
 
-  --sign: "Bahnschrift", "DIN Alternate", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
-  --text: "Segoe UI Variable Text", "Segoe UI", -apple-system, "Helvetica Neue", Roboto, sans-serif;
+  --sign: "Bahnschrift", "DIN Alternate", "Roboto Condensed", "Arial Narrow", "Liberation Sans", system-ui, sans-serif;
+  --text: "Segoe UI Variable Text", "Segoe UI", -apple-system, "Helvetica Neue", Roboto, "Liberation Sans", sans-serif;
 
   font: 100%/1.5 var(--text);
 }
