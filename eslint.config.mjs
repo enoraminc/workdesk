@@ -20,7 +20,12 @@ export default defineConfig([
     // Pages and actions go through the services. Only src/server talks SQL.
     files: ["src/app/**", "src/components/**"],
     rules: {
-      "no-restricted-imports": ["error", { patterns: ["@/server/db/*", "pg", "@electric-sql/pglite"] }],
+      "no-restricted-imports": [
+        "error",
+        { patterns: ["**/server/db", "**/server/db/**", "pg", "pg/*", "@electric-sql/*"] },
+      ],
+      // The rule above does not look at import(). Nothing here needs it.
+      "no-restricted-syntax": ["error", { selector: "ImportExpression", message: "Use a static import." }],
     },
   },
   globalIgnores([".next/**", ".data/**", "next-env.d.ts", "test-results/**", "playwright-report/**"]),
