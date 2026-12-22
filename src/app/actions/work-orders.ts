@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { FormState } from "@/domain/form-state";
 import { AssignInput, Id, NoteInput, StatusInput, WorkOrderInput } from "@/domain/input";
+import { STATUS_LABELS } from "@/domain/status";
 import { handleForm } from "@/server/form";
+import { listMembers } from "@/server/organizations";
 import { requireOrganization } from "@/server/request";
 import { database } from "@/server/runtime";
 import { addNote, assignWorkOrder, changeStatus, createWorkOrder } from "@/server/work-orders";
@@ -27,9 +29,11 @@ export async function assignAction(
 ): Promise<FormState> {
   return handleForm(formData, AssignInput, async ({ assigneeId }) => {
     const { actor } = await requireOrganization(orgId);
-    await assignWorkOrder(await database(), actor, Id.parse(orderId), assigneeId);
+    const db = await database();
+    await assignWorkOrder(db, actor, Id.parse(orderId), assigneeId);
     revalidatePath(`/o/${orgId}/orders/${orderId}`);
-    return { notice: "Assignment saved." };
+    const name = (await listMembers(db, actor)).find(({ id }) => id === assigneeId)?.name;
+    return { notice: name ? `Assigned to ${name}.` : "Nobody is assigned now." };
   });
 }
 
@@ -41,8 +45,14 @@ export async function changeStatusAction(
 ): Promise<FormState> {
   return handleForm(formData, StatusInput, async ({ to }) => {
     const { actor } = await requireOrganization(orgId);
-    await changeStatus(await database(), actor, Id.parse(orderId), to);
+    const status = await changeStatus(await database(), actor, Id.parse(orderId), to);
     revalidatePath(`/o/${orgId}/orders/${orderId}`);
+    return {
+      notice:
+        status === to
+          ? `Status is now: ${STATUS_LABELS[status].toLowerCase()}.`
+          : "Reopened. The person who did this work has left, so nobody is assigned.",
+    };
   });
 }
 
@@ -56,5 +66,6 @@ export async function addNoteAction(
     const { actor } = await requireOrganization(orgId);
     await addNote(await database(), actor, Id.parse(orderId), body);
     revalidatePath(`/o/${orgId}/orders/${orderId}`);
+    return { notice: "Note added." };
   });
 }

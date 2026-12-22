@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Day } from "@/components/dates";
+import { LinkPending } from "@/components/link-pending";
 import { StatusMark } from "@/components/status-mark";
 import { WorkOrderFilter } from "@/domain/input";
 import { can } from "@/domain/roles";
@@ -41,6 +42,9 @@ export default async function WorkOrdersPage({ params, searchParams }: PageProps
             <label htmlFor="q">Search</label>
             <input id="q" name="q" type="search" maxLength={80} placeholder="Title, place or number" defaultValue={filter.q} />
           </div>
+          <details className="more-filters" open={filter.status !== "unfinished" || !!filter.assignee}>
+            <summary>More filters</summary>
+            <div className="more-filters-body">
           <div className="field">
             <label htmlFor="status">Status</label>
             <select id="status" name="status" defaultValue={filter.status}>
@@ -67,6 +71,8 @@ export default async function WorkOrdersPage({ params, searchParams }: PageProps
               </select>
             </div>
           )}
+            </div>
+          </details>
           <button type="submit">Filter</button>
         </form>
       </search>
@@ -109,7 +115,10 @@ function Ticket({ order, href }: { order: WorkOrderSummary; href: string }) {
       </span>
       <div className="ticket-body">
         <h2>
-          <Link href={href}>{order.title}</Link>
+          <Link href={href}>
+            {order.title}
+            <LinkPending />
+          </Link>
         </h2>
         {order.location && <p className="hint">{order.location}</p>}
       </div>

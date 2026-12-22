@@ -2,6 +2,7 @@ const DAY = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", y
 const MOMENT = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
   month: "short",
+  year: "numeric",
   hour: "numeric",
   minute: "2-digit",
   timeZone: "UTC",

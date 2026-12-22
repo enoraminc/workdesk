@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import { addNoteAction, assignAction, changeStatusAction } from "@/app/actions/work-orders";
+import { Confirm } from "@/components/confirm";
 import { Day, Moment } from "@/components/dates";
 import { ActionForm, SelectField, SubmitButton, TextArea } from "@/components/form";
 import { StatusMark } from "@/components/status-mark";
@@ -13,19 +15,31 @@ import { orNotFound, requireOrganization } from "@/server/request";
 import { database } from "@/server/runtime";
 import { getWorkOrder } from "@/server/work-orders";
 
-export const metadata: Metadata = { title: "Work order" };
+/** Looked up once for the title and the page together. */
+const loadWorkOrder = cache(async (orgId: string, orderId: string) => {
+  const { actor, organization } = await requireOrganization(orgId);
+  if (!Id.safeParse(orderId).success) notFound();
+  const order = await orNotFound(getWorkOrder(await database(), actor, orderId));
+  return { actor, role: organization.role, order };
+});
+
+export async function generateMetadata({ params }: PageProps<"/o/[orgId]/orders/[orderId]">): Promise<Metadata> {
+  const { orgId, orderId } = await params;
+  const { order } = await loadWorkOrder(orgId, orderId);
+  return { title: `${order.number} ${order.title}` };
+}
 
 export default async function WorkOrderPage({ params }: PageProps<"/o/[orgId]/orders/[orderId]">) {
   const { orgId, orderId } = await params;
-  const { actor, organization } = await requireOrganization(orgId);
-  if (!Id.safeParse(orderId).success) notFound();
-  const db = await database();
-  const order = await orNotFound(getWorkOrder(db, actor, orderId));
-  const mayAssign = can(organization.role, "work_order.assign") && canReassign(order.status);
-  const members = mayAssign ? await listMembers(db, actor) : [];
-  const transitions = transitionsFrom(order.status, organization.role).filter(
+  const { actor, role, order } = await loadWorkOrder(orgId, orderId);
+  const mayAssign = can(role, "work_order.assign") && canReassign(order.status);
+  const members = mayAssign ? await listMembers(await database(), actor) : [];
+  const changeTo = changeStatusAction.bind(null, orgId, orderId);
+  const transitions = transitionsFrom(order.status, role).filter(
     (transition) => transition.to !== "in_progress" || order.assignee_id !== null,
   );
+  const usual = transitions.filter((transition) => !transition.final);
+  const final = transitions.filter((transition) => transition.final);
 
   return (
     <>
@@ -73,10 +87,10 @@ export default async function WorkOrderPage({ params }: PageProps<"/o/[orgId]/or
 
         {order.description && <p className="prose">{order.description}</p>}
 
-        {transitions.length > 0 && (
-          <ActionForm action={changeStatusAction.bind(null, orgId, orderId)} className="buttons">
-            {transitions.map(({ to, action }, index) => (
-              <SubmitButton key={to} name="to" value={to} className={index === 0 ? "primary" : undefined}>
+        {usual.length > 0 && (
+          <ActionForm action={changeTo} className="buttons" replacesForm>
+            {usual.map(({ to, action, next }) => (
+              <SubmitButton key={to} name="to" value={to} className={next ? "primary" : undefined}>
                 {action}
               </SubmitButton>
             ))}
@@ -94,9 +108,20 @@ export default async function WorkOrderPage({ params }: PageProps<"/o/[orgId]/or
                 ...members.map(({ id, name }) => ({ value: id, label: name })),
               ]}
             />
-            <SubmitButton>Save</SubmitButton>
+            {/* With nobody assigned, this is what has to happen next. */}
+            <SubmitButton className={order.assignee_id ? undefined : "primary"}>Assign</SubmitButton>
           </ActionForm>
         )}
+
+        {final.map(({ to, action }) => (
+          <Confirm key={to} label={action} question="A cancelled work order cannot be opened again.">
+            <ActionForm action={changeTo} replacesForm>
+              <SubmitButton name="to" value={to}>
+                Yes, cancel work order {order.number}
+              </SubmitButton>
+            </ActionForm>
+          </Confirm>
+        ))}
       </article>
 
       <section aria-labelledby="notes">

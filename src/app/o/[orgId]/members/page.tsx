@@ -1,4 +1,5 @@
-import { addMemberAction, changeRoleAction, removeMemberAction } from "@/app/actions/organizations";
+import { addMemberAction, changeRoleAction, leaveAction, removeMemberAction } from "@/app/actions/organizations";
+import { Confirm } from "@/components/confirm";
 import { ActionForm, SelectField, SubmitButton, TextField } from "@/components/form";
 import { can, ROLE_LABELS, ROLES } from "@/domain/roles";
 import { listMembers } from "@/server/organizations";
@@ -27,8 +28,8 @@ export default async function MembersPage({ params }: PageProps<"/o/[orgId]/memb
               <br />
               <span className="hint">{member.email}</span>
             </p>
-            {manages ? (
-              <div className="member-actions">
+            <div className="member-actions">
+              {manages ? (
                 <ActionForm action={changeRoleAction.bind(null, orgId)} className="inline-form">
                   <input type="hidden" name="userId" value={member.id} />
                   <SelectField
@@ -42,16 +43,33 @@ export default async function MembersPage({ params }: PageProps<"/o/[orgId]/memb
                     Save<span className="visually-hidden"> role of {member.name}</span>
                   </SubmitButton>
                 </ActionForm>
-                <ActionForm action={removeMemberAction.bind(null, orgId)} className="inline-form">
-                  <input type="hidden" name="userId" value={member.id} />
-                  <SubmitButton className="link">
-                    Remove<span className="visually-hidden"> {member.name}</span>
-                  </SubmitButton>
-                </ActionForm>
-              </div>
-            ) : (
-              <p>{ROLE_LABELS[member.role]}</p>
-            )}
+              ) : (
+                <p>{ROLE_LABELS[member.role]}</p>
+              )}
+              {member.id === actor.userId ? (
+                <Confirm label="Leave" question={`Leave ${organization.name}? Only an owner can add you back.`}>
+                  <ActionForm action={leaveAction.bind(null, orgId)}>
+                    <SubmitButton>Yes, leave</SubmitButton>
+                  </ActionForm>
+                </Confirm>
+              ) : (
+                manages && (
+                  <Confirm
+                    label={
+                      <>
+                        Remove<span className="visually-hidden"> {member.name}</span>
+                      </>
+                    }
+                    question={`Remove ${member.name} from ${organization.name}? They lose access at once.`}
+                  >
+                    <ActionForm action={removeMemberAction.bind(null, orgId)} replacesForm>
+                      <input type="hidden" name="userId" value={member.id} />
+                      <SubmitButton>Yes, remove {member.name}</SubmitButton>
+                    </ActionForm>
+                  </Confirm>
+                )
+              )}
+            </div>
           </li>
         ))}
       </ul>
@@ -59,7 +77,7 @@ export default async function MembersPage({ params }: PageProps<"/o/[orgId]/memb
       {manages && (
         <section aria-labelledby="add-person">
           <h2 id="add-person">Add a person</h2>
-          <p className="hint">They need a Workdesk account first.</p>
+          <p className="hint">They need a Workdesk account first. Emails are not verified, so check the name that appears.</p>
           <ActionForm action={addMemberAction.bind(null, orgId)} className="inline-form">
             <TextField name="email" label="Email" type="email" autoComplete="off" required />
             <SelectField name="role" label="Role" defaultValue="technician" options={roleOptions} />

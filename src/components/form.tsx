@@ -1,38 +1,84 @@
 "use client";
 
-import { createContext, useActionState, useContext, useId, type ComponentProps, type ReactNode } from "react";
-import { useFormStatus } from "react-dom";
+import { unstable_rethrow } from "next/navigation";
+import {
+  createContext,
+  useActionState,
+  useContext,
+  useId,
+  useState,
+  useTransition,
+  type ComponentProps,
+  type ReactNode,
+  type SubmitEvent,
+} from "react";
+import { requestFormReset } from "react-dom";
 import type { FormState } from "@/domain/form-state";
+import { useNotice } from "./notice";
 
-const FormContext = createContext<FormState>({});
+const FormContext = createContext<{ state: FormState; pending: boolean }>({ state: {}, pending: false });
 
 /**
- * A form for a server action. It shows the action's messages, and hands field
- * errors and earlier input to the fields inside it. Works without JavaScript.
+ * A form for a server action. It hands field errors and earlier input to the
+ * fields inside it.
+ *
+ * Without JavaScript the browser posts the form and the server renders the
+ * result. With it, onSubmit takes over: what was typed survives a lost
+ * connection, and the result is announced even if the form itself disappears.
  */
 export function ActionForm({
   action,
   className,
+  replacesForm,
   children,
 }: {
   action: (state: FormState, formData: FormData) => Promise<FormState>;
   className?: string;
+  /** Success removes this form, so keyboard focus has to go somewhere else. */
+  replacesForm?: boolean;
   children: ReactNode;
 }) {
-  const [state, submit] = useActionState(action, {});
+  const [serverState, formAction] = useActionState(action, {});
+  const [clientState, setClientState] = useState<FormState>();
+  const [pending, startTransition] = useTransition();
+  const notice = useNotice();
+  const state = clientState ?? serverState;
+
+  function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    const form = event.currentTarget;
+    const formData = new FormData(form, event.nativeEvent.submitter);
+    notice.show("");
+    startTransition(async () => {
+      let result: FormState;
+      try {
+        result = await action(state, formData);
+      } catch (error) {
+        unstable_rethrow(error); // a redirect or "not found" arrives as an error
+        result = {
+          error: "Could not reach the server. What you typed is still here. Reload to see if it was saved.",
+        };
+      }
+      startTransition(() => {
+        setClientState(result);
+        if (result.error) return;
+        requestFormReset(form);
+        if (result.notice) notice.show(result.notice);
+        if (replacesForm) notice.focusHeading();
+      });
+    });
+  }
+
   return (
-    <form action={submit} className={className}>
-      <FormContext value={state}>{children}</FormContext>
+    <form action={formAction} onSubmit={submit} className={className}>
+      <FormContext value={{ state, pending }}>{children}</FormContext>
       {state.error && (
         <p role="alert" className="message message-error">
           {state.error}
         </p>
       )}
-      {state.notice && (
-        <p role="status" className="message">
-          {state.notice}
-        </p>
-      )}
+      {serverState.notice && <p className="message">{serverState.notice}</p>}
     </form>
   );
 }
@@ -41,7 +87,7 @@ type FieldProps = { name: string; label: string; hint?: string; hideLabel?: bool
 
 function useField({ name, label, hint, hideLabel }: FieldProps) {
   const id = useId();
-  const { fieldErrors, values } = useContext(FormContext);
+  const { fieldErrors, values } = useContext(FormContext).state;
   const error = fieldErrors?.[name];
   const described = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ");
   return {
@@ -106,15 +152,11 @@ export function SelectField({
 }
 
 export function SubmitButton({ children, ...button }: ComponentProps<"button">) {
-  const { pending } = useFormStatus();
-  // aria-disabled rather than disabled, so keyboard focus is not lost.
+  const { pending } = useContext(FormContext);
+  // aria-disabled rather than disabled, so keyboard focus is not lost. The form
+  // ignores a second submit while the first is on its way.
   return (
-    <button
-      type="submit"
-      {...button}
-      aria-disabled={pending || undefined}
-      onClick={(event) => pending && event.preventDefault()}
-    >
+    <button type="submit" {...button} aria-disabled={pending || undefined}>
       {children}
     </button>
   );

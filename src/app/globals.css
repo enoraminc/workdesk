@@ -6,6 +6,7 @@
 
 :root {
   color-scheme: light dark;
+  scroll-padding-bottom: 5rem; /* keeps focused controls clear of .notice */
 
   --desk: light-dark(#e9eeea, #111614);
   --sheet: light-dark(#ffffff, #1a211e);
@@ -31,6 +32,7 @@ body {
   margin: 0;
   background: var(--desk);
   color: var(--ink);
+  overflow-wrap: anywhere; /* a long word must not make the page scroll sideways */
 }
 
 main {
@@ -92,7 +94,6 @@ a {
 .prose {
   max-width: 65ch;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .visually-hidden {
   position: absolute;
@@ -143,6 +144,7 @@ a {
   margin-top: 0.25rem;
 }
 .masthead nav a {
+  position: relative;
   padding: 0.625rem 0;
   border-bottom: 3px solid transparent;
   color: var(--ink);
@@ -154,6 +156,41 @@ a {
 .masthead nav a[aria-current] {
   border-color: var(--accent);
   font-weight: 600;
+}
+
+@media (forced-colors: active) {
+  /* Transparent borders become visible here, which would mark every item. */
+  .masthead nav a:not([aria-current]) {
+    border-color: Canvas;
+  }
+}
+
+/* Appears only when a page takes a moment, so quick clicks do not flicker. */
+.link-pending {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -3px;
+  height: 3px;
+  background: var(--accent);
+  opacity: 0;
+}
+.link-pending.active {
+  opacity: 1;
+  transition: opacity 0.1s 0.15s;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .link-pending.active {
+    animation: link-pending 1s 0.15s infinite alternate;
+  }
+}
+@keyframes link-pending {
+  from {
+    right: 75%;
+  }
+  to {
+    left: 75%;
+  }
 }
 
 /* Forms */
@@ -185,6 +222,7 @@ button.primary:hover,
 .button.primary:hover {
   border-color: var(--ink);
 }
+.confirm > summary,
 button.link {
   padding-inline: 0;
   border: 0;
@@ -242,8 +280,41 @@ label {
   border-color: var(--urgent);
 }
 
+/* Stays in view, whichever part of the page the change was in. */
+.notice {
+  position: sticky;
+  bottom: 1rem;
+  width: fit-content;
+  max-width: min(36rem, 100% - 2rem);
+  margin: 0 auto;
+  padding: 0.75rem 1.125rem;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--desk);
+}
+.notice:empty {
+  padding: 0;
+}
+
+.confirm > summary {
+  width: fit-content;
+  min-height: 2.75rem;
+  padding-block: 0.625rem;
+  cursor: pointer;
+}
+.confirm-body {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  max-width: 26rem;
+  padding: 0.75rem 1rem 1rem;
+  border-left: 4px solid var(--urgent);
+  background: var(--desk);
+}
+
 .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: 1rem;
 }
@@ -264,7 +335,36 @@ label {
   align-items: end;
   gap: 0.75rem;
 }
-.filters .field,
+.filters > .field {
+  flex: 1 1 14rem;
+}
+.more-filters {
+  flex: 2 1 22rem;
+}
+.more-filters > summary {
+  width: fit-content;
+  padding-block: 0.625rem;
+  color: var(--accent);
+  cursor: pointer;
+}
+.more-filters-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+/* With enough room the extra filters are simply there. Older browsers without
+   ::details-content keep the summary, so nothing is out of reach. */
+@supports selector(::details-content) {
+  @media (min-width: 40rem) {
+    .more-filters > summary {
+      display: none;
+    }
+    .more-filters::details-content {
+      content-visibility: visible;
+    }
+  }
+}
+.more-filters .field,
 main > section > .inline-form .field {
   flex: 1 1 11rem;
 }
@@ -344,7 +444,7 @@ main > .page-end {
 .ticket {
   position: relative;
   display: grid;
-  grid-template-columns: 4.5rem 1fr;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
 }
 .ticket:hover {
   border-color: var(--control-line);
@@ -361,8 +461,6 @@ main > .page-end {
 }
 .ticket-body {
   padding: 0.75rem 1rem 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .ticket-body h2 {
   font-family: var(--text);
@@ -441,15 +539,12 @@ main > .page-end {
 
 .order-head {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 1rem;
 }
 .order-head .stub {
   padding-right: 1rem;
   font-size: 2.25rem;
-}
-.order-head h1 {
-  overflow-wrap: anywhere;
 }
 .sheet > * + * {
   margin-top: 1.25rem;
@@ -486,16 +581,30 @@ main > .page-end {
   padding: 0.75rem 0;
   border-bottom: 1px solid var(--line);
 }
+.members li > p {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
 .member-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0 1rem;
+}
+/* The question gets a line of its own, so the other controls stay in place. */
+.member-actions .confirm[open] {
+  flex-basis: 100%;
+}
+@media (min-width: 40rem) {
+  .member-actions {
+    flex: 0 0 22rem;
+  }
 }
 .activity li {
   justify-content: start;
 }
 .activity time {
-  flex: 0 0 11.5rem;
+  flex: 0 0 14rem;
   color: var(--quiet);
   font-variant-numeric: tabular-nums;
 }
