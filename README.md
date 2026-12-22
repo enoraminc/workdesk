@@ -154,7 +154,8 @@ was wrong.
 ## Left out on purpose
 
 - **Email.** So there is no address verification, password reset or invitation. An
-  owner adds people who already have an account. They are not asked first, but they can leave.
+  owner adds people who already have an account. They are not asked first.
+  They can leave, but not while they have unfinished work or are the only owner.
 - **Two-factor recovery codes and a QR code.** Losing the phone means an administrator
   has to clear the setting in the database.
 - **Editing and deleting.** Work orders can be assigned, moved along and noted, but not

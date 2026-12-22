@@ -45,7 +45,8 @@ the database. Getting that wrong would be a bug inside one company, not a leak.
 | Using a two-factor code twice | The last used time step is stored, and the update is conditional | `redeemCode` in `src/server/auth/accounts.ts` |
 | Finding out who has an account by timing sign-in | An unknown email costs the same hashing work and gets the same message | `verifyAgainstNothing` in `src/server/auth/password.ts` |
 | A borrowed session locks the owner out | Changing the password and setting up two-factor both ask for the current password | `src/server/auth/accounts.ts` |
-| Old sessions outlive a security change | Changing the password or turning on two-factor ends every other session, including a sign-in that was still being checked | `signIn` in `src/server/auth/accounts.ts` |
+| Old sessions outlive a security change | Changing the password or turning on two-factor ends every other session, including a sign-in whose password or code was still being checked | `signIn` and `submitSignInCode` in `src/server/auth/accounts.ts` |
+| Someone who knows the old password acts on it while the owner is changing it | A password change or two-factor set-up is refused if the password it checked is no longer the current one. Of two changes at once, the first wins | `lockCredentials` in `src/server/auth/accounts.ts` |
 | Trying emails in "Add a person" to see who has an account | 20 lookups per person per hour, for owners only | `addMember` in `src/server/organizations.ts` |
 | Stolen session cookie | `HttpOnly`, `SameSite=Lax`, and on https `Secure` with the `__Host-` prefix. The session ends after 24 hours unused or 7 days. Sign-out deletes it on the server | `src/server/session-cookie.ts`, `src/server/auth/sessions.ts` |
 

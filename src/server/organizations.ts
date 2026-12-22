@@ -4,7 +4,7 @@ import { can, ROLES, type Permission, type Role } from "@/domain/roles";
 import type { Database, Transaction } from "./db/database";
 import { sql } from "./db/sql";
 import { countAttempt, type Limit } from "./auth/rate-limit";
-import { AppError } from "./errors";
+import { AppError, databaseErrorCode } from "./errors";
 
 /** The signed-in user, acting in one organization. Neither is trusted yet. */
 export type Actor = { userId: string; orgId: string };
@@ -140,11 +140,20 @@ export async function changeMemberRole(
 
 /** Everyone may leave, on the same conditions as being removed. */
 export async function leaveOrganization(db: Database, actor: Actor): Promise<void> {
-  await inOrganization(db, actor, (tx) =>
-    tx.execute(
-      sql`UPDATE memberships SET active = false WHERE org_id = ${actor.orgId} AND user_id = ${actor.userId}`,
-    ),
-  );
+  try {
+    await inOrganization(db, actor, (tx) =>
+      tx.execute(
+        sql`UPDATE memberships SET active = false WHERE org_id = ${actor.orgId} AND user_id = ${actor.userId}`,
+      ),
+    );
+  } catch (error) {
+    if (databaseErrorCode(error) !== "WD002") throw error;
+    // The general message for this code speaks to an owner removing someone else.
+    throw new AppError(
+      "conflict",
+      "You still have unfinished work orders. Finish them, or have a manager reassign them, before you leave.",
+    );
+  }
 }
 
 export async function removeMember(db: Database, actor: Actor, userId: string): Promise<void> {

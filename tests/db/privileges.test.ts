@@ -65,6 +65,28 @@ describe("policies and column rights, with no service in front", () => {
     expect(await refusal(execute(north.manager, add))).toBe(DENIED);
   });
 
+  // Two layers stop this, so each is tested alone: opening one must fail a test.
+  it.each([
+    ["technician", "manager"],
+    ["manager", "technician"],
+  ] as const)("a %s cannot end the membership of a %s", async (caller, colleague) => {
+    const team = await createTeam(db.app, `leave-${caller}`);
+    const { userId } = team[colleague];
+    const end = sql`UPDATE memberships SET active = false WHERE user_id = ${userId}`;
+    expect(await execute(team[caller], end)).toBe(0); // the policy hides the row
+
+    // An administrator skips the policies, so only the trigger is left.
+    const pastThePolicies = db.admin.run(
+      `SELECT set_config('app.user_id', '${team[caller].userId}', true),
+              set_config('app.org_id', '${team.orgId}', true);
+       UPDATE workdesk.memberships SET active = false WHERE user_id = '${userId}'`,
+    );
+    expect(await refusal(pastThePolicies)).toBe(DENIED);
+    expect(await db.admin.query("SELECT active FROM workdesk.memberships WHERE user_id = $1", [userId])).toEqual([
+      { active: true },
+    ]);
+  });
+
   it("nobody can create a work order in someone else's name", async () => {
     const forge = sql`INSERT INTO work_orders (org_id, id, number, title, priority, created_by)
       VALUES (${north.orgId}, ${randomUUID()}, 901, 'x', 'low', ${north.owner.userId})`;

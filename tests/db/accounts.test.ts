@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  changePassword,
   confirmTotp,
   disableTotp,
   LIMITS,
@@ -10,6 +11,7 @@ import {
   submitSignInCode,
   totpState,
 } from "@/server/auth/accounts";
+import type { Database } from "@/server/db/database";
 import { countAttempt } from "@/server/auth/rate-limit";
 import { createSession, endOtherSessions, endSession, findSession } from "@/server/auth/sessions";
 import { stepAt, totpCode } from "@/server/auth/totp";
@@ -144,6 +146,38 @@ describe("two-factor sign-in", () => {
 
     await disableTotp(db.app, key, { userId, code: codeAt(2) }, at(2));
     expect((await passwordStep()).needsCode).toBe(false);
+  });
+
+  it("is refused when the password was changed while the code was checked", async () => {
+    const user = await register("overtaken");
+    await startTotp(db.app, key, user, PASSWORD);
+    const secret = await pendingSecret(user.userId);
+    const now = new Date();
+    const code = (step: number) => totpCode(secret, stepAt(now) + step);
+    await confirmTotp(db.app, key, { userId: user.userId, sessionToken: "none", code: code(0) }, now);
+
+    const newPassword = "another long passphrase";
+    const pending = await signIn(db.app, { email: user.email, password: PASSWORD }, undefined);
+    let renewed = "";
+    // Changes the password, and signs in with the new one, after the pending
+    // session was found and before the code is redeemed.
+    const overtaken: Database = {
+      ...db.app,
+      async transaction(context, work) {
+        if (!renewed && context.userId && !context.sessionHash) {
+          renewed = "in progress";
+          await changePassword(db.app, { ...user, sessionToken: "none" }, { currentPassword: PASSWORD, newPassword });
+          renewed = (await signIn(db.app, { email: user.email, password: newPassword }, undefined)).token;
+        }
+        return db.app.transaction(context, work);
+      },
+    };
+    expect(await refusal(submitSignInCode(overtaken, key, pending.token, code(1), now))).toBe("unauthenticated");
+    expect(await db.admin.query("SELECT stage FROM workdesk.sessions WHERE user_id = $1", [user.userId])).toEqual([
+      { stage: "awaiting_code" },
+    ]);
+    // The refusal used up neither the code nor the newer sign-in.
+    expect(await refusal(submitSignInCode(db.app, key, renewed, code(1), now))).toBe("allowed");
   });
 
   it("stores the secret encrypted", async () => {

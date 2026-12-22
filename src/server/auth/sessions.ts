@@ -85,10 +85,12 @@ export async function findSession(
 
 /** Deletes the session, so that a copied cookie stops working too. */
 export async function endSession(db: Database, token: string): Promise<void> {
-  const sessionHash = hashToken(token);
-  await db.transaction({ sessionHash }, (tx) =>
-    tx.execute(sql`DELETE FROM sessions WHERE token_hash = ${sessionHash}`),
-  );
+  await db.transaction({ sessionHash: hashToken(token) }, (tx) => deleteSession(tx, token));
+}
+
+/** Returns 0 if the session was already gone. */
+export function deleteSession(tx: Transaction, token: string): Promise<number> {
+  return tx.execute(sql`DELETE FROM sessions WHERE token_hash = ${hashToken(token)}`);
 }
 
 export async function endOtherSessions(

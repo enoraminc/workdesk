@@ -1,7 +1,15 @@
 import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { confirmTotp, signIn, signUp, startTotp, submitSignInCode, totpState } from "@/server/auth/accounts";
+import {
+  changePassword,
+  confirmTotp,
+  signIn,
+  signUp,
+  startTotp,
+  submitSignInCode,
+  totpState,
+} from "@/server/auth/accounts";
 import type { Transaction } from "@/server/db/database";
 import { connectPostgres, wrapPool } from "@/server/db/postgres";
 import { sql } from "@/server/db/sql";
@@ -233,6 +241,56 @@ describe.skipIf(!onServer)("on a real server", () => {
         await holder.query("UPDATE workdesk.credentials SET password_hash = 'changed' WHERE user_id = $1", [userId]);
       });
       expect(await outcome).toBe("unauthenticated");
+    });
+
+    it("is refused at the code when the password was changed during the check", async () => {
+      const { email, userId, secret } = await enrolled("code-password-race");
+      const now = new Date();
+      const code = (step: number) => totpCode(secret, stepAt(now) + step);
+      await confirmTotp(db.app, key, { userId, sessionToken: "none", code: code(0) }, now);
+      const { token } = await signIn(db.app, { email, password }, undefined);
+      let outcome: Promise<string> | undefined;
+      await holdingCredentials(userId, async (holder) => {
+        outcome = refusal(submitSignInCode(db.app, key, token, code(1), now));
+        await waitForBlocked(1);
+        await holder.query("UPDATE workdesk.credentials SET password_hash = 'changed' WHERE user_id = $1", [userId]);
+        await holder.query("DELETE FROM workdesk.sessions WHERE user_id = $1", [userId]);
+      });
+      expect(await outcome).toBe("unauthenticated");
+      expect(await db.admin.query("SELECT FROM workdesk.sessions WHERE user_id = $1", [userId])).toEqual([]);
+    });
+
+    it("works with one new password after two changes at the same time", async () => {
+      const { email, userId } = await enrolled("change-race");
+      const attempts = ["the first new passphrase", "the second new passphrase"];
+      let outcomes: Promise<string>[] = [];
+      await holdingCredentials(userId, async () => {
+        outcomes = attempts.map((newPassword) =>
+          refusal(
+            changePassword(db.app, { userId, email, sessionToken: "none" }, { currentPassword: password, newPassword }),
+          ),
+        );
+        await waitForBlocked(2);
+      });
+      const changed = await Promise.all(outcomes);
+      expect(changed.toSorted()).toEqual(["allowed", "unauthenticated"]);
+      const signedIn = [];
+      for (const attempt of attempts) {
+        signedIn.push(await refusal(signIn(db.app, { email, password: attempt }, undefined)));
+      }
+      expect(signedIn).toEqual(changed);
+    });
+
+    it("keeps the old secret when the password was changed while a new set-up was starting", async () => {
+      const { email, userId, secret } = await enrolled("set-up-race");
+      let outcome: Promise<string> | undefined;
+      await holdingCredentials(userId, async (holder) => {
+        outcome = refusal(startTotp(db.app, key, { userId, email }, password));
+        await waitForBlocked(1);
+        await holder.query("UPDATE workdesk.credentials SET password_hash = 'changed' WHERE user_id = $1", [userId]);
+      });
+      expect(await outcome).toBe("unauthenticated");
+      expect(await totpState(db.app, key, userId)).toEqual({ status: "pending", secret });
     });
   });
 

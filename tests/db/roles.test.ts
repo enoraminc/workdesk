@@ -182,7 +182,8 @@ describe("membership changes", () => {
   it("let people leave on their own, under the same rules", async () => {
     const crew = await createTeam(db.app, "quitters");
     const order = await createOrder(db.app, crew.owner, { assigneeId: crew.technician.userId });
-    expect(await refusal(leaveOrganization(db.app, crew.technician))).toBe("WD002");
+    // Addressed to the person leaving, who may not be allowed to reassign.
+    await expect(leaveOrganization(db.app, crew.technician)).rejects.toThrow("You still have unfinished work orders.");
     await changeStatus(db.app, crew.manager, order, "cancelled");
     await leaveOrganization(db.app, crew.technician);
     expect(await refusal(getOrganization(db.app, crew.technician))).toBe("not_found");
@@ -191,6 +192,16 @@ describe("membership changes", () => {
       action: "member.left",
       actor_name: "quitters-technician",
     });
+  });
+
+  it("do not tell anyone but an owner whether an email has an account", async () => {
+    const crew = await createTeam(db.app, "nosy");
+    const stranger = await createUser(db.app, "stranger");
+    for (const actor of [crew.manager, crew.technician]) {
+      for (const email of [stranger.email, "nobody@example.com"]) {
+        expect(await refusal(addMember(db.app, actor, { email, role: "technician" }))).toBe("forbidden");
+      }
+    }
   });
 
   it("limit one person to 20 email lookups an hour", async () => {

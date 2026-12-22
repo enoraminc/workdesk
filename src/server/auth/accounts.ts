@@ -6,7 +6,7 @@ import { AppError, databaseErrorCode } from "../errors";
 import { hashPassword, verifyAgainstNothing, verifyPassword } from "./password";
 import { clearAttempts, countAttempt, type Limit } from "./rate-limit";
 import { seal, unseal } from "./secret-box";
-import { deleteOtherSessions, findSession, insertSession } from "./sessions";
+import { deleteOtherSessions, deleteSession, findSession, insertSession } from "./sessions";
 import { generateTotpSecret, matchTotp } from "./totp";
 
 export const LIMITS = {
@@ -68,13 +68,12 @@ export async function signIn(
     throw new AppError("unauthenticated", "Email or password is incorrect.");
   }
 
-  // Checking the password took a while. Two-factor may have been turned on, or
-  // the password changed, since the credentials were read. Look again, and hold
-  // the row until the session exists, so that such a change either comes first
-  // and is seen here, or comes later and ends this session.
+  // The row stays locked until the session exists, so a password change or
+  // two-factor being turned on either comes first and is seen here, or comes
+  // later and ends this session.
   const result = await db.transaction({ userId: user.id }, async (tx) => {
-    const current = await readCredentials(tx, user.id, { lock: true });
-    if (current?.password_hash !== credentials.password_hash) return undefined;
+    const current = await lockCredentials(tx, user.id, credentials.password_hash);
+    if (!current) return undefined;
     const needsCode = current.totp_confirmed_at !== null;
     return { token: await insertSession(tx, user.id, needsCode ? "awaiting_code" : "active"), needsCode };
   });
@@ -91,27 +90,34 @@ export async function changePassword(
   { userId, email, sessionToken }: SignedIn,
   input: { currentPassword: string; newPassword: string },
 ): Promise<void> {
-  await checkPassword(db, { userId, email }, input.currentPassword);
+  const checkedHash = await checkPassword(db, { userId, email }, input.currentPassword);
   const passwordHash = await hashPassword(input.newPassword);
   await db.transaction({ userId }, async (tx) => {
+    if (!(await lockCredentials(tx, userId, checkedHash))) throw wrongPassword();
     await tx.execute(sql`UPDATE credentials SET password_hash = ${passwordHash} WHERE user_id = ${userId}`);
     await deleteOtherSessions(tx, userId, sessionToken);
   });
 }
 
-/** For someone who is signed in already. Shares its limit with sign-in. */
+/**
+ * For someone who is signed in already. Shares its limit with sign-in. Returns
+ * the hash that matched: pass it to lockCredentials before changing anything.
+ */
 async function checkPassword(
   db: Database,
   { userId, email }: { userId: string; email: string },
   password: string,
-): Promise<void> {
+): Promise<string> {
   await countAttempt(db, LIMITS.password, email);
   const row = await db.transaction({ userId }, (tx) => readCredentials(tx, userId));
   if (!row || !(await verifyPassword(password, row.password_hash))) {
-    throw new AppError("unauthenticated", "Your current password is incorrect.");
+    throw wrongPassword();
   }
   await clearAttempts(db, LIMITS.password, email);
+  return row.password_hash;
 }
+
+const wrongPassword = () => new AppError("unauthenticated", "Your current password is incorrect.");
 
 /** The second step. Swaps the awaiting_code session for a new, active one. */
 export async function submitSignInCode(
@@ -122,9 +128,13 @@ export async function submitSignInCode(
   now = new Date(),
 ): Promise<string> {
   const user = await findSession(db, pendingToken, "awaiting_code");
-  if (!user) throw new AppError("unauthenticated", "That took too long. Sign in again.");
+  const expired = () => new AppError("unauthenticated", "That took too long. Sign in again.");
+  if (!user) throw expired();
   let token = "";
   await redeemCode(db, encryptionKey, user.id, code, now, async (tx) => {
+    // Gone if the password was changed since it was found. This very session
+    // must still exist: another pending one may belong to someone else.
+    if ((await deleteSession(tx, pendingToken)) === 0) throw expired();
     token = await insertSession(tx, user.id, "active");
     await tx.execute(sql`DELETE FROM sessions WHERE user_id = ${user.id} AND stage = 'awaiting_code'`);
   });
@@ -152,15 +162,14 @@ export async function startTotp(
   { userId, email }: { userId: string; email: string },
   password: string,
 ): Promise<void> {
-  await checkPassword(db, { userId, email }, password);
+  const checkedHash = await checkPassword(db, { userId, email }, password);
   const sealed = seal(encryptionKey, generateTotpSecret(), userId);
-  const changed = await db.transaction({ userId }, (tx) =>
-    tx.execute(
-      sql`UPDATE credentials SET totp_secret = ${sealed}
-          WHERE user_id = ${userId} AND totp_confirmed_at IS NULL`,
-    ),
-  );
-  if (changed === 0) throw new AppError("conflict", "Two-factor sign-in is already on.");
+  await db.transaction({ userId }, async (tx) => {
+    const current = await lockCredentials(tx, userId, checkedHash);
+    if (!current) throw wrongPassword();
+    if (current.totp_confirmed_at) throw new AppError("conflict", "Two-factor sign-in is already on.");
+    await tx.execute(sql`UPDATE credentials SET totp_secret = ${sealed} WHERE user_id = ${userId}`);
+  });
 }
 
 /** Forgets an unfinished set-up. Does nothing once two-factor is on. */
@@ -241,6 +250,16 @@ const Credentials = z.object({
   totp_confirmed_at: z.date().nullable(),
   totp_last_used_step: z.coerce.number(),
 });
+
+/**
+ * Checking a password takes a while, and it may have been changed since. Call
+ * this in the transaction that acts on the result. It holds the row until the
+ * end, and returns undefined if the checked hash is no longer the current one.
+ */
+async function lockCredentials(tx: Transaction, userId: string, checkedHash: string) {
+  const current = await readCredentials(tx, userId, { lock: true });
+  return current?.password_hash === checkedHash ? current : undefined;
+}
 
 function readCredentials(tx: Transaction, userId: string, { lock = false } = {}) {
   return tx.maybeRow(

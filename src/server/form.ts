@@ -1,7 +1,7 @@
 import "server-only";
 import { unstable_rethrow } from "next/navigation";
 import type { z } from "zod";
-import type { FormState } from "@/domain/form-state";
+import { textFields, withoutSecrets, type FormState } from "@/domain/form-state";
 import { AppError, toAppError } from "./errors";
 import { assertSameOrigin } from "./request";
 
@@ -39,15 +39,4 @@ export async function handleForm<S extends z.ZodType>(
       values: withoutSecrets(fields),
     };
   }
-}
-
-function textFields(formData: FormData): Record<string, string> {
-  const fields: Record<string, string> = {};
-  for (const [name, value] of formData) if (typeof value === "string") fields[name] = value;
-  return fields;
-}
-
-/** What was typed goes back into the form, except what should not travel twice. */
-function withoutSecrets(fields: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(Object.entries(fields).filter(([name]) => !/password|code/i.test(name)));
 }

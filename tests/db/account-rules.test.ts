@@ -30,6 +30,20 @@ beforeAll(async () => {
 });
 afterAll(() => db?.close());
 
+/** Runs `work` while the next password check is busy hashing, as a parallel request would. */
+function duringNextPasswordCheck(work: () => Promise<unknown>): void {
+  const scrypt = vi.mocked(crypto.scrypt);
+  const real = scrypt.getMockImplementation();
+  if (!real) throw new Error("scrypt is not mocked");
+  scrypt.mockImplementationOnce((...args) => {
+    const done = args[4];
+    work().then(
+      () => real(...args),
+      (error: Error) => done(error, Buffer.alloc(0)),
+    );
+  });
+}
+
 async function register(name: string) {
   const email = `${name}@example.com`;
   const { userId } = await signUp(db.app, { email, displayName: name, password: PASSWORD }, undefined);
@@ -117,6 +131,22 @@ describe("changing the password", () => {
     expect(await refusal(session(PASSWORD))).toBe("unauthenticated");
     expect(await refusal(session(newPassword))).toBe("allowed");
   });
+
+  it("is refused when someone else changed it during the check", async () => {
+    const { userId, email } = await register("contested");
+    const [first, second] = ["the first new passphrase", "the second new passphrase"];
+    const session = async (password: string) => (await signIn(db.app, { email, password }, undefined)).token;
+    const [winner, loser] = [await session(PASSWORD), await session(PASSWORD)];
+    const change = (sessionToken: string, newPassword: string) =>
+      changePassword(db.app, { userId, email, sessionToken }, { currentPassword: PASSWORD, newPassword });
+
+    duringNextPasswordCheck(() => change(winner, first));
+    expect(await refusal(change(loser, second))).toBe("unauthenticated");
+    expect(await findSession(db.app, winner, "active")).toBeDefined();
+    expect(await findSession(db.app, loser, "active")).toBeUndefined();
+    expect(await refusal(session(first))).toBe("allowed");
+    expect(await refusal(session(second))).toBe("unauthenticated");
+  });
 });
 
 describe("setting up two-factor sign-in", () => {
@@ -126,6 +156,25 @@ describe("setting up two-factor sign-in", () => {
     for (let i = 0; i < 10; i++) expect(await start("a guess")).toBe("unauthenticated");
     expect(await start(PASSWORD)).toBe("rate_limited");
     expect((await totpState(db.app, key, user.userId)).status).toBe("off");
+  });
+
+  it("is refused when the password was changed during the check", async () => {
+    const user = await register("outdated");
+    const input = { currentPassword: PASSWORD, newPassword: "another long passphrase" };
+    duringNextPasswordCheck(() => changePassword(db.app, { ...user, sessionToken: "none" }, input));
+    expect(await refusal(startTotp(db.app, key, user, PASSWORD))).toBe("unauthenticated");
+    expect((await totpState(db.app, key, user.userId)).status).toBe("off");
+  });
+
+  it("does not replace a secret that is already in use", async () => {
+    const user = await register("protected");
+    const secret = () =>
+      db.admin.query("SELECT totp_secret FROM workdesk.credentials WHERE user_id = $1", [user.userId]);
+    await startTotp(db.app, key, user, PASSWORD);
+    await db.admin.query("UPDATE workdesk.credentials SET totp_confirmed_at = now() WHERE user_id = $1", [user.userId]);
+    const before = await secret();
+    expect(await refusal(startTotp(db.app, key, user, PASSWORD))).toBe("conflict");
+    expect(await secret()).toEqual(before);
   });
 
   it("can be called off until it is confirmed, and not after", async () => {

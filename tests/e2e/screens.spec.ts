@@ -67,6 +67,31 @@ test("a lost connection does not lose what was typed", async ({ page, context })
   await expect(notice(page)).toHaveText("Note added.");
 });
 
+test("choices survive a refused form and then a lost connection", async ({ page, context }) => {
+  await signIn(page, "marcus");
+  await page.getByRole("link", { name: "New work order" }).click();
+  const create = page.getByRole("button", { name: "Create work order" });
+  await page.getByLabel("Title").fill(" ");
+  await page.getByLabel("Priority").selectOption({ label: "Urgent" });
+  await page.getByLabel("Assign to").selectOption({ label: "Tessa Quinn" });
+  await create.click();
+  await expect(page.getByText("Check the highlighted fields.")).toBeVisible();
+
+  await page.getByLabel("Title").fill("Gas leak");
+  await context.setOffline(true);
+  await create.click();
+  await expect(page.getByRole("alert").filter({ hasText: "What you typed is still here" })).toBeVisible();
+  await expect(page.getByLabel("Title")).toHaveValue("Gas leak");
+  await expect(page.getByLabel("Priority").locator("option:checked")).toHaveText("Urgent");
+  await expect(page.getByLabel("Assign to").locator("option:checked")).toHaveText("Tessa Quinn");
+
+  await context.setOffline(false);
+  await create.click();
+  await expect(page.getByRole("heading", { level: 1, name: "Gas leak" })).toBeVisible();
+  await expect(page.getByText("Urgent", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Assign to").locator("option:checked")).toHaveText("Tessa Quinn");
+});
+
 test("on a phone, the longest texts fit and the list starts in the top half", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const overflow = (target: Page) =>
