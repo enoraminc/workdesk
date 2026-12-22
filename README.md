@@ -19,7 +19,7 @@ You need Node.js 22 or later. You do not need a database server: development use
 [PGlite](https://pglite.dev), which is Postgres running inside the Node process.
 
 ```sh
-git clone <this repository> workdesk && cd workdesk
+git clone https://github.com/enoraminc/workdesk.git && cd workdesk
 npm ci
 npm run dev
 ```
@@ -167,4 +167,4 @@ was wrong.
 
 ## Licence
 
-Not chosen yet. Until there is one, no permission to use or copy this code is given.
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
