@@ -19,8 +19,9 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy", value: "same-origin" },
           { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
           { key: "Permissions-Policy", value: "camera=(), geolocation=(), microphone=(), payment=()" },
-          // Browsers ignore this over plain http, so it does no harm locally.
-          { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
+          // Browsers ignore this over plain http. Whether it should also cover
+          // subdomains depends on who else uses the parent domain.
+          { key: "Strict-Transport-Security", value: "max-age=31536000" },
         ],
       },
     ]),

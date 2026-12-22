@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { SignUpInput, WorkOrderInput } from "@/domain/input";
+import { SignUpInput, WorkOrderFilter, WorkOrderInput } from "@/domain/input";
 import { STATUSES, transitionsFrom } from "@/domain/status";
+import { assertSeedable } from "@/server/db/seed";
 import { sql } from "@/server/db/sql";
 
 describe("the status machine", () => {
@@ -46,10 +47,32 @@ describe("input", () => {
     expect(WorkOrderInput.safeParse({ ...base, priority: "extreme" }).success).toBe(false);
   });
 
+  it("refuses text and dates that Postgres cannot store or nobody means", () => {
+    const accepts = (change: object) => WorkOrderInput.safeParse({ title: "x", priority: "low", ...change }).success;
+    const NUL = String.fromCharCode(0);
+    for (const field of ["title", "location", "description"]) {
+      expect([field, accepts({ [field]: "ab" }), accepts({ [field]: `a${NUL}b` })]).toEqual([field, true, false]);
+    }
+    for (const dueOn of ["0000-01-01", "1999-12-31", "2101-01-01"]) expect(accepts({ dueOn })).toBe(false);
+    for (const dueOn of ["2000-01-01", "2100-12-31"]) expect(accepts({ dueOn })).toBe(true);
+    expect(WorkOrderFilter.parse({ q: `a${NUL}b` }).q).toBeUndefined();
+  });
+
   it("stores emails in lower case and wants a long password", () => {
     const base = { displayName: "A", email: " Ada@Example.com ", password: "long enough 12" };
     expect(SignUpInput.parse(base).email).toBe("ada@example.com");
     expect(SignUpInput.safeParse({ ...base, password: "short" }).success).toBe(false);
+  });
+});
+
+describe("the demo data", () => {
+  it("is refused for production, and for a server elsewhere unless asked for", () => {
+    const local = "postgres://workdesk_app:x@localhost:5432/workdesk";
+    const remote = "postgres://workdesk_app:x@db.example.com/workdesk";
+    expect(() => assertSeedable(local, { production: false, allowRemote: false })).not.toThrow();
+    expect(() => assertSeedable(local, { production: true, allowRemote: true })).toThrow("production");
+    expect(() => assertSeedable(remote, { production: false, allowRemote: false })).toThrow("db.example.com");
+    expect(() => assertSeedable(remote, { production: false, allowRemote: true })).not.toThrow();
   });
 });
 

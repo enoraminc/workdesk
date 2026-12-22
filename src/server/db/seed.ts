@@ -4,8 +4,20 @@ import { addNote, assignWorkOrder, changeStatus, createWorkOrder } from "../work
 import type { WorkOrderInput } from "@/domain/input";
 import type { Database } from "./database";
 
-/** Shown on the sign-in page in development and in the README. Not a secret. */
+/** Printed in the README. Not a secret, so it must never reach a real server. */
 export const DEMO_PASSWORD = "workdesk-demo-only";
+
+/** The demo accounts have a public password, so a wrong DATABASE_URL would open a door. */
+export function assertSeedable(url: string, { production, allowRemote }: { production: boolean; allowRemote: boolean }) {
+  if (production) throw new Error("Refusing to create demo accounts in production.");
+  const { hostname } = new URL(url);
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(hostname) && !allowRemote) {
+    throw new Error(
+      `Refusing to create demo accounts with a public password on ${hostname}. ` +
+        "If that is a throwaway server, add --allow-remote.",
+    );
+  }
+}
 
 /**
  * Made-up companies and people. It goes through the same services as the app,

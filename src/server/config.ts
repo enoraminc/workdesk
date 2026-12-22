@@ -55,7 +55,10 @@ export function readConfig(
   const given = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ""));
   const parsed = (production ? Production : Development).safeParse(given);
   if (!parsed.success) {
-    const problems = parsed.error.issues.map((issue) => `  ${issue.path.join(".")}: ${issue.message}`);
+    const problems = parsed.error.issues.map((issue) => {
+      const name = String(issue.path[0]);
+      return `  ${name}: ${given[name] ? issue.message : "required, see .env.example"}`;
+    });
     // Names and reasons only. Never print the values.
     throw new Error(`Invalid configuration:\n${problems.join("\n")}`);
   }

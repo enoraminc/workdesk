@@ -23,6 +23,10 @@ describe("production configuration", () => {
     expect(read({ [name]: "" })).toThrow(name);
   });
 
+  it("says what to do about a missing setting", () => {
+    expect(read({ DATABASE_URL: undefined })).toThrow("DATABASE_URL: required, see .env.example");
+  });
+
   it("refuses a short key, plain http and an origin with a path", () => {
     expect(read({ ENCRYPTION_KEY: "c2hvcnQ=" })).toThrow("32 bytes");
     expect(read({ APP_ORIGIN: "http://workdesk.example.com" })).toThrow("https");

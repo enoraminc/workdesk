@@ -14,15 +14,25 @@ export const PRIORITY_LABELS: Record<Priority, string> = {
   urgent: "Urgent",
 };
 
+/** Postgres text cannot hold a NUL character, and nobody types one. */
+const storable = (value: string) => !value.includes("\0");
+const NOT_STORABLE = "Contains a character that cannot be saved.";
+
 const text = (label: string, max: number) =>
   z
     .string()
     .trim()
+    .refine(storable, NOT_STORABLE)
     .min(1, `${label} is required.`)
     .max(max, `${label} can be at most ${max} characters.`);
 
 const optionalText = (label: string, max: number) =>
-  z.string().trim().max(max, `${label} can be at most ${max} characters.`).default("");
+  z
+    .string()
+    .trim()
+    .refine(storable, NOT_STORABLE)
+    .max(max, `${label} can be at most ${max} characters.`)
+    .default("");
 
 /** A form field that is empty when nothing is chosen. */
 const blankAsNull = <S extends z.ZodType>(schema: S) =>
@@ -37,19 +47,25 @@ const Email = z
   .max(254)
   .pipe(z.email("Enter an email address, like name@example.com."));
 
+const NewPassword = z
+  .string()
+  .min(12, "Use at least 12 characters.")
+  .max(200, "Use at most 200 characters.");
+const ExistingPassword = z.string().min(1, "Enter your password.").max(200, "Use at most 200 characters.");
+
 export const SignUpInput = z.object({
   displayName: text("Name", 80),
   email: Email,
-  password: z
-    .string()
-    .min(12, "Use at least 12 characters.")
-    .max(200, "Use at most 200 characters."),
+  password: NewPassword,
 });
 
 export const SignInInput = z.object({
   email: Email,
-  password: z.string().min(1, "Enter your password.").max(200, "Use at most 200 characters."),
+  password: ExistingPassword,
 });
+
+export const ConfirmPasswordInput = z.object({ currentPassword: ExistingPassword });
+export const ChangePasswordInput = z.object({ currentPassword: ExistingPassword, newPassword: NewPassword });
 
 export const CodeInput = z.object({
   code: z
@@ -65,7 +81,11 @@ export const WorkOrderInput = z.object({
   description: optionalText("Description", 4000),
   location: optionalText("Location", 160),
   priority: z.enum(PRIORITIES),
-  dueOn: blankAsNull(z.iso.date("Enter a valid date.")),
+  dueOn: blankAsNull(
+    z.iso
+      .date("Enter a valid date.")
+      .refine((day) => day >= "2000-01-01" && day <= "2100-12-31", "Enter a date between 2000 and 2100."),
+  ),
   assigneeId: blankAsNull(Id),
 });
 export type WorkOrderInput = z.output<typeof WorkOrderInput>;
@@ -82,7 +102,7 @@ export const RemoveMemberInput = z.object({ userId: Id });
 export const WorkOrderFilter = z.object({
   status: z.enum(["unfinished", ...STATUSES, "all"]).catch("unfinished"),
   assignee: z.union([Id, z.literal("none")]).optional().catch(undefined),
-  q: z.string().trim().max(80).optional().catch(undefined),
+  q: z.string().trim().max(80).refine(storable).optional().catch(undefined),
   before: z.coerce.number().int().positive().max(2 ** 31 - 1).optional().catch(undefined),
 });
 export type WorkOrderFilter = z.output<typeof WorkOrderFilter>;

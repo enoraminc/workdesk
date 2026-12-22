@@ -2,7 +2,7 @@ import "server-only";
 import { unstable_rethrow } from "next/navigation";
 import type { z } from "zod";
 import type { FormState } from "@/domain/form-state";
-import { toAppError } from "./errors";
+import { AppError, toAppError } from "./errors";
 import { assertSameOrigin } from "./request";
 
 /**
@@ -15,12 +15,14 @@ export async function handleForm<S extends z.ZodType>(
   schema: S,
   work: (input: z.output<S>) => Promise<FormState | void>,
 ): Promise<FormState> {
-  const fields = Object.fromEntries([...formData].filter(([, value]) => typeof value === "string")) as Record<
-    string,
-    string
-  >;
+  let fields: Record<string, string> = {};
   try {
     await assertSameOrigin();
+    // The types say FormData, but the request is written by the browser's user.
+    if (!((formData as unknown) instanceof FormData)) {
+      throw new AppError("invalid", "This form was not sent correctly. Reload the page and try again.");
+    }
+    fields = textFields(formData);
     const parsed = schema.safeParse(fields);
     if (!parsed.success) {
       const fieldErrors: Record<string, string> = {};
@@ -39,7 +41,13 @@ export async function handleForm<S extends z.ZodType>(
   }
 }
 
+function textFields(formData: FormData): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const [name, value] of formData) if (typeof value === "string") fields[name] = value;
+  return fields;
+}
+
 /** What was typed goes back into the form, except what should not travel twice. */
-function withoutSecrets({ password: _password, code: _code, ...rest }: Record<string, string>) {
-  return rest;
+function withoutSecrets(fields: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(fields).filter(([name]) => !/password|code/i.test(name)));
 }
