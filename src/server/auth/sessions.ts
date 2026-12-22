@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
-import type { Database } from "../db/database";
+import type { Database, Transaction } from "../db/database";
 import { sql } from "../db/sql";
 
 /**
@@ -9,11 +9,11 @@ import { sql } from "../db/sql";
  */
 export type SessionStage = "awaiting_code" | "active";
 
-const LIFETIME_MINUTES: Record<SessionStage, number> = {
+export const LIFETIME_MINUTES: Record<SessionStage, number> = {
   awaiting_code: 5,
   active: 7 * 24 * 60,
 };
-const IDLE_HOURS = 24;
+export const IDLE_HOURS = 24;
 
 const SessionUser = z.object({
   id: z.uuid(),
@@ -30,18 +30,21 @@ export async function createSession(
   userId: string,
   stage: SessionStage,
 ): Promise<string> {
+  return db.transaction({ userId }, (tx) => insertSession(tx, userId, stage));
+}
+
+/** For callers that decide about the session in the same transaction. */
+export async function insertSession(tx: Transaction, userId: string, stage: SessionStage): Promise<string> {
   const token = randomBytes(32).toString("base64url");
-  await db.transaction({ userId }, async (tx) => {
-    await tx.execute(
-      sql`DELETE FROM sessions WHERE user_id = ${userId}
-          AND (expires_at <= now() OR last_seen_at <= now() - make_interval(hours => ${IDLE_HOURS}::int))`,
-    );
-    await tx.execute(
-      sql`INSERT INTO sessions (token_hash, user_id, stage, expires_at)
-          VALUES (${hashToken(token)}, ${userId}, ${stage},
-                  now() + make_interval(mins => ${LIFETIME_MINUTES[stage]}::int))`,
-    );
-  });
+  await tx.execute(
+    sql`DELETE FROM sessions WHERE user_id = ${userId}
+        AND (expires_at <= now() OR last_seen_at <= now() - make_interval(hours => ${IDLE_HOURS}::int))`,
+  );
+  await tx.execute(
+    sql`INSERT INTO sessions (token_hash, user_id, stage, expires_at)
+        VALUES (${hashToken(token)}, ${userId}, ${stage},
+                now() + make_interval(mins => ${LIFETIME_MINUTES[stage]}::int))`,
+  );
   return token;
 }
 
@@ -93,10 +96,12 @@ export async function endOtherSessions(
   userId: string,
   keepToken: string,
 ): Promise<number> {
-  return db.transaction({ userId }, (tx) =>
-    tx.execute(
-      sql`DELETE FROM sessions WHERE user_id = ${userId} AND token_hash <> ${hashToken(keepToken)}`,
-    ),
+  return db.transaction({ userId }, (tx) => deleteOtherSessions(tx, userId, keepToken));
+}
+
+export function deleteOtherSessions(tx: Transaction, userId: string, keepToken: string): Promise<number> {
+  return tx.execute(
+    sql`DELETE FROM sessions WHERE user_id = ${userId} AND token_hash <> ${hashToken(keepToken)}`,
   );
 }
 

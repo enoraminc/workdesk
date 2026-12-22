@@ -28,14 +28,19 @@ export async function verifyPassword(password: string, stored: string): Promise<
 }
 
 let decoy: Promise<string> | undefined;
+const getDecoy = () => (decoy ??= hashPassword(randomBytes(16).toString("hex")));
+
+/** Called at start-up, so that the first unknown email is not slower than the rest. */
+export async function prepareDecoy(): Promise<void> {
+  await getDecoy();
+}
 
 /**
  * Does the same work as a real check and always fails. Used when the email is
  * unknown, so that response time does not reveal which emails have accounts.
  */
 export async function verifyAgainstNothing(password: string): Promise<false> {
-  decoy ??= hashPassword(randomBytes(16).toString("hex"));
-  await verifyPassword(password, await decoy);
+  await verifyPassword(password, await getDecoy());
   return false;
 }
 

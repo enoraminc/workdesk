@@ -1,4 +1,5 @@
 import "server-only";
+import { prepareDecoy } from "./auth/password";
 import { config, database } from "./runtime";
 
 /**
@@ -12,6 +13,7 @@ export async function startOrExit(): Promise<void> {
   try {
     config();
     await database();
+    await prepareDecoy();
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);

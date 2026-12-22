@@ -6,7 +6,7 @@ import { AppError, databaseErrorCode } from "../errors";
 import { hashPassword, verifyAgainstNothing, verifyPassword } from "./password";
 import { clearAttempts, countAttempt, type Limit } from "./rate-limit";
 import { seal, unseal } from "./secret-box";
-import { createSession, endOtherSessions, endSession, findSession } from "./sessions";
+import { deleteOtherSessions, findSession, insertSession } from "./sessions";
 import { generateTotpSecret, matchTotp } from "./totp";
 
 export const LIMITS = {
@@ -68,10 +68,49 @@ export async function signIn(
     throw new AppError("unauthenticated", "Email or password is incorrect.");
   }
 
+  // Checking the password took a while. Two-factor may have been turned on, or
+  // the password changed, since the credentials were read. Look again, and hold
+  // the row until the session exists, so that such a change either comes first
+  // and is seen here, or comes later and ends this session.
+  const result = await db.transaction({ userId: user.id }, async (tx) => {
+    const current = await readCredentials(tx, user.id, { lock: true });
+    if (current?.password_hash !== credentials.password_hash) return undefined;
+    const needsCode = current.totp_confirmed_at !== null;
+    return { token: await insertSession(tx, user.id, needsCode ? "awaiting_code" : "active"), needsCode };
+  });
+  if (!result) throw new AppError("unauthenticated", "Email or password is incorrect.");
   await clearAttempts(db, LIMITS.password, input.email);
-  const needsCode = credentials.totp_confirmed_at !== null;
-  const token = await createSession(db, user.id, needsCode ? "awaiting_code" : "active");
-  return { token, needsCode };
+  return result;
+}
+
+type SignedIn = { userId: string; email: string; sessionToken: string };
+
+/** Ends every other session: whoever knew the old password is out. */
+export async function changePassword(
+  db: Database,
+  { userId, email, sessionToken }: SignedIn,
+  input: { currentPassword: string; newPassword: string },
+): Promise<void> {
+  await checkPassword(db, { userId, email }, input.currentPassword);
+  const passwordHash = await hashPassword(input.newPassword);
+  await db.transaction({ userId }, async (tx) => {
+    await tx.execute(sql`UPDATE credentials SET password_hash = ${passwordHash} WHERE user_id = ${userId}`);
+    await deleteOtherSessions(tx, userId, sessionToken);
+  });
+}
+
+/** For someone who is signed in already. Shares its limit with sign-in. */
+async function checkPassword(
+  db: Database,
+  { userId, email }: { userId: string; email: string },
+  password: string,
+): Promise<void> {
+  await countAttempt(db, LIMITS.password, email);
+  const row = await db.transaction({ userId }, (tx) => readCredentials(tx, userId));
+  if (!row || !(await verifyPassword(password, row.password_hash))) {
+    throw new AppError("unauthenticated", "Your current password is incorrect.");
+  }
+  await clearAttempts(db, LIMITS.password, email);
 }
 
 /** The second step. Swaps the awaiting_code session for a new, active one. */
@@ -84,9 +123,12 @@ export async function submitSignInCode(
 ): Promise<string> {
   const user = await findSession(db, pendingToken, "awaiting_code");
   if (!user) throw new AppError("unauthenticated", "That took too long. Sign in again.");
-  await redeemCode(db, encryptionKey, user.id, code, now);
-  await endSession(db, pendingToken);
-  return createSession(db, user.id, "active");
+  let token = "";
+  await redeemCode(db, encryptionKey, user.id, code, now, async (tx) => {
+    token = await insertSession(tx, user.id, "active");
+    await tx.execute(sql`DELETE FROM sessions WHERE user_id = ${user.id} AND stage = 'awaiting_code'`);
+  });
+  return token;
 }
 
 export type TotpState = { status: "off" } | { status: "pending"; secret: Buffer } | { status: "on" };
@@ -100,7 +142,17 @@ export async function totpState(db: Database, encryptionKey: Buffer, userId: str
   return { status: "off" };
 }
 
-export async function startTotp(db: Database, encryptionKey: Buffer, userId: string): Promise<void> {
+/**
+ * Asks for the password, because turning this on locks out everyone who does
+ * not have the new secret. A borrowed session must not be enough for that.
+ */
+export async function startTotp(
+  db: Database,
+  encryptionKey: Buffer,
+  { userId, email }: { userId: string; email: string },
+  password: string,
+): Promise<void> {
+  await checkPassword(db, { userId, email }, password);
   const sealed = seal(encryptionKey, generateTotpSecret(), userId);
   const changed = await db.transaction({ userId }, (tx) =>
     tx.execute(
@@ -111,6 +163,15 @@ export async function startTotp(db: Database, encryptionKey: Buffer, userId: str
   if (changed === 0) throw new AppError("conflict", "Two-factor sign-in is already on.");
 }
 
+/** Forgets an unfinished set-up. Does nothing once two-factor is on. */
+export async function cancelTotpSetup(db: Database, userId: string): Promise<void> {
+  await db.transaction({ userId }, (tx) =>
+    tx.execute(
+      sql`UPDATE credentials SET totp_secret = NULL WHERE user_id = ${userId} AND totp_confirmed_at IS NULL`,
+    ),
+  );
+}
+
 /** Turns two-factor on once the user proves their app shows the right code. */
 export async function confirmTotp(
   db: Database,
@@ -118,11 +179,11 @@ export async function confirmTotp(
   { userId, sessionToken, code }: { userId: string; sessionToken: string; code: string },
   now = new Date(),
 ): Promise<void> {
-  await redeemCode(db, encryptionKey, userId, code, now, (tx) =>
-    tx.execute(sql`UPDATE credentials SET totp_confirmed_at = now() WHERE user_id = ${userId}`),
-  );
-  // Those sessions were opened with a password alone.
-  await endOtherSessions(db, userId, sessionToken);
+  await redeemCode(db, encryptionKey, userId, code, now, async (tx) => {
+    await tx.execute(sql`UPDATE credentials SET totp_confirmed_at = now() WHERE user_id = ${userId}`);
+    // Those sessions were opened with a password alone.
+    await deleteOtherSessions(tx, userId, sessionToken);
+  });
 }
 
 export async function disableTotp(
@@ -181,10 +242,10 @@ const Credentials = z.object({
   totp_last_used_step: z.coerce.number(),
 });
 
-function readCredentials(tx: Transaction, userId: string) {
+function readCredentials(tx: Transaction, userId: string, { lock = false } = {}) {
   return tx.maybeRow(
     Credentials,
     sql`SELECT password_hash, totp_secret, totp_confirmed_at, totp_last_used_step
-        FROM credentials WHERE user_id = ${userId}`,
+        FROM credentials WHERE user_id = ${userId} ${lock ? sql`FOR UPDATE` : sql``}`,
   );
 }

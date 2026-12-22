@@ -121,7 +121,7 @@ describe("two-factor sign-in", () => {
 
     const here = await passwordStep();
     const elsewhere = await passwordStep();
-    await startTotp(db.app, key, userId);
+    await startTotp(db.app, key, { userId, email }, PASSWORD);
     const secret = await pendingSecret(userId);
     const codeAt = (step: number) => totpCode(secret, stepAt(at(step)));
 
@@ -147,8 +147,8 @@ describe("two-factor sign-in", () => {
   });
 
   it("stores the secret encrypted", async () => {
-    const { userId } = await register("sealed");
-    await startTotp(db.app, key, userId);
+    const { userId, email } = await register("sealed");
+    await startTotp(db.app, key, { userId, email }, PASSWORD);
     const secret = await pendingSecret(userId);
     const [row] = (await db.admin.query(
       "SELECT totp_secret FROM workdesk.credentials WHERE user_id = $1",
@@ -161,8 +161,8 @@ describe("two-factor sign-in", () => {
   });
 
   it("limits guesses", async () => {
-    const { userId } = await register("guessed");
-    await startTotp(db.app, key, userId);
+    const { userId, email } = await register("guessed");
+    await startTotp(db.app, key, { userId, email }, PASSWORD);
     // Codes for a time long past are always wrong for the current one.
     const code = totpCode(await pendingSecret(userId), 1);
     const guess = () => refusal(disableTotp(db.app, key, { userId, code }));

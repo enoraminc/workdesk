@@ -4,8 +4,10 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import type { FormState } from "@/domain/form-state";
-import { CodeInput, SignInInput, SignUpInput } from "@/domain/input";
+import { ChangePasswordInput, CodeInput, ConfirmPasswordInput, SignInInput, SignUpInput } from "@/domain/input";
 import {
+  cancelTotpSetup,
+  changePassword,
   confirmTotp,
   disableTotp,
   signIn,
@@ -70,10 +72,29 @@ export async function endOtherSessionsAction(_: FormState, formData: FormData): 
 }
 
 export async function startTotpAction(_: FormState, formData: FormData): Promise<FormState> {
+  return handleForm(formData, ConfirmPasswordInput, async ({ currentPassword }) => {
+    const { id: userId, email } = await requireUser();
+    await startTotp(await database(), config().encryptionKey, { userId, email }, currentPassword);
+    revalidatePath("/account");
+    return { notice: "Set-up started. Add the key to your app, then enter a code." };
+  });
+}
+
+export async function cancelTotpSetupAction(_: FormState, formData: FormData): Promise<FormState> {
   return handleForm(formData, NoInput, async () => {
     const user = await requireUser();
-    await startTotp(await database(), config().encryptionKey, user.id);
+    await cancelTotpSetup(await database(), user.id);
     revalidatePath("/account");
+    return { notice: "Set-up cancelled." };
+  });
+}
+
+export async function changePasswordAction(_: FormState, formData: FormData): Promise<FormState> {
+  return handleForm(formData, ChangePasswordInput, async (input) => {
+    const { id: userId, email } = await requireUser();
+    const sessionToken = (await readToken("active")) ?? "";
+    await changePassword(await database(), { userId, email, sessionToken }, input);
+    return { notice: "Password changed. Other devices are signed out." };
   });
 }
 
@@ -83,6 +104,7 @@ export async function confirmTotpAction(_: FormState, formData: FormData): Promi
     const sessionToken = (await readToken("active")) ?? "";
     await confirmTotp(await database(), config().encryptionKey, { userId: user.id, sessionToken, code });
     revalidatePath("/account");
+    return { notice: "Two-factor sign-in is on. Other devices are signed out." };
   });
 }
 
@@ -91,6 +113,7 @@ export async function disableTotpAction(_: FormState, formData: FormData): Promi
     const user = await requireUser();
     await disableTotp(await database(), config().encryptionKey, { userId: user.id, code });
     revalidatePath("/account");
+    return { notice: "Two-factor sign-in is off." };
   });
 }
 
