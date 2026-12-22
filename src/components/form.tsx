@@ -13,7 +13,7 @@ import {
   type SubmitEvent,
 } from "react";
 import { requestFormReset } from "react-dom";
-import { textFields, withoutSecrets, type FormState } from "@/domain/form-state";
+import type { FormState } from "@/domain/form-state";
 import { useNotice } from "./notice";
 
 const FormContext = createContext<{ state: FormState; pending: boolean }>({ state: {}, pending: false });
@@ -23,8 +23,8 @@ const FormContext = createContext<{ state: FormState; pending: boolean }>({ stat
  * fields inside it.
  *
  * Without JavaScript the browser posts the form and the server renders the
- * result. With it, onSubmit takes over: what was typed survives a lost
- * connection, and the result is announced even if the form itself disappears.
+ * result. With it, onSubmit takes over: the fields keep what they hold when a
+ * request fails, and the result is announced even if the form itself disappears.
  */
 export function ActionForm({
   action,
@@ -58,12 +58,13 @@ export function ActionForm({
         unstable_rethrow(error); // a redirect or "not found" arrives as an error
         result = {
           error: "Could not reach the server. What you typed is still here. Reload to see if it was saved.",
-          // Without these, a select would go back to its original default.
-          values: withoutSecrets(textFields(formData)),
         };
       }
       startTransition(() => {
-        setClientState(result);
+        // The fields are still on the page, perhaps edited since. The values that
+        // come back are only older copies, and as new defaults they would replace
+        // what a select shows now. So after a failure the defaults stay the same.
+        setClientState(result.error ? { ...result, values: state.values } : result);
         if (result.error) return;
         requestFormReset(form);
         if (result.notice) notice.show(result.notice);
@@ -142,7 +143,8 @@ export function SelectField({
   const field = useField({ name, label, ...(hint && { hint }), ...(hideLabel && { hideLabel }) });
   const selected = field.typed ?? input.defaultValue;
   return field.wrap(
-    // The key makes React apply a new default after the form has been reset.
+    // React ignores a new default on a select that is already there, so the key
+    // makes a new one. Only a page with newer data may change the default.
     <select key={String(selected)} {...input} {...field.control} defaultValue={selected}>
       {options.map((option) => (
         <option key={option.value} value={option.value}>

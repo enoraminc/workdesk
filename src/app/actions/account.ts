@@ -94,6 +94,7 @@ export async function changePasswordAction(_: FormState, formData: FormData): Pr
     const { id: userId, email } = await requireUser();
     const sessionToken = (await readToken("active")) ?? "";
     await changePassword(await database(), { userId, email, sessionToken }, input);
+    revalidatePath("/account"); // an unfinished two-factor set-up is gone
     return { notice: "Password changed. Other devices are signed out." };
   });
 }

@@ -281,6 +281,23 @@ describe.skipIf(!onServer)("on a real server", () => {
       expect(signedIn).toEqual(changed);
     });
 
+    it("is not turned on by a set-up that was open when the password changed", async () => {
+      const { email, userId, secret } = await enrolled("unfinished-race");
+      const now = new Date();
+      const input = { currentPassword: password, newPassword: "another long passphrase" };
+      let outcomes: Promise<string>[] = [];
+      await holdingCredentials(userId, async () => {
+        outcomes = [refusal(changePassword(db.app, { userId, email, sessionToken: "none" }, input))];
+        await waitForBlocked(1);
+        // Has read the secret already, and waits behind the password change.
+        const code = totpCode(secret, stepAt(now));
+        outcomes.push(refusal(confirmTotp(db.app, key, { userId, sessionToken: "none", code }, now)));
+        await waitForBlocked(2);
+      });
+      expect(await Promise.all(outcomes)).toEqual(["allowed", "unauthenticated"]);
+      expect(await totpState(db.app, key, userId)).toEqual({ status: "off" });
+    });
+
     it("keeps the old secret when the password was changed while a new set-up was starting", async () => {
       const { email, userId, secret } = await enrolled("set-up-race");
       let outcome: Promise<string> | undefined;

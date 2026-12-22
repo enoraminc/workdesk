@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   cancelTotpSetup,
   changePassword,
+  confirmTotp,
   LIMITS,
   signIn,
   signUp,
@@ -10,6 +11,7 @@ import {
   totpState,
 } from "@/server/auth/accounts";
 import { createSession, findSession } from "@/server/auth/sessions";
+import { stepAt, totpCode } from "@/server/auth/totp";
 import { createUser, refusal } from "../helpers/fixtures";
 import { openTestDatabase, type TestDatabase } from "../helpers/test-database";
 
@@ -146,6 +148,38 @@ describe("changing the password", () => {
     expect(await findSession(db.app, loser, "active")).toBeUndefined();
     expect(await refusal(session(first))).toBe("allowed");
     expect(await refusal(session(second))).toBe("unauthenticated");
+  });
+
+  /** Starts a set-up and returns a way to finish it. */
+  async function begin(name: string) {
+    const user = await register(name);
+    await startTotp(db.app, key, user, PASSWORD);
+    const state = await totpState(db.app, key, user.userId);
+    if (state.status !== "pending") throw new Error("the set-up did not start");
+    const now = new Date();
+    const code = totpCode(state.secret, stepAt(now));
+    const confirm = () => confirmTotp(db.app, key, { userId: user.userId, sessionToken: "none", code }, now);
+    const status = async () => (await totpState(db.app, key, user.userId)).status;
+    return { user, confirm, status };
+  }
+  const input = { currentPassword: PASSWORD, newPassword: "another long passphrase" };
+
+  it("forgets an unfinished two-factor set-up, which may be someone else's", async () => {
+    const { user, confirm, status } = await begin("unfinished");
+    const { token } = await signIn(db.app, { email: user.email, password: PASSWORD }, undefined);
+    await changePassword(db.app, { ...user, sessionToken: token }, input);
+    expect(await status()).toBe("off");
+    expect(await refusal(confirm())).toBe("unauthenticated");
+    expect(await findSession(db.app, token, "active")).toBeDefined();
+    const again = await signIn(db.app, { email: user.email, password: input.newPassword }, undefined);
+    expect(again.needsCode).toBe(false);
+  });
+
+  it("leaves two-factor on once it is confirmed", async () => {
+    const { user, confirm, status } = await begin("finished");
+    await confirm();
+    await changePassword(db.app, { ...user, sessionToken: "none" }, input);
+    expect(await status()).toBe("on");
   });
 });
 

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { notice, signIn } from "./people";
+import { notice, scriptsReady, signIn } from "./people";
 
 test("a new person joins, changes their password, and leaves", async ({ browser, baseURL }) => {
   const open = async () => (await browser.newContext({ baseURL: baseURL! })).newPage();
@@ -36,4 +36,43 @@ test("a new person joins, changes their password, and leaves", async ({ browser,
   await person.getByRole("button", { name: "Yes, leave" }).click();
   await expect(person).toHaveURL(/organizations/);
   await expect(person.getByText("Lakeside")).toBeHidden();
+});
+
+test("typed passwords stay out of the page's HTML after a lost connection", async ({ page, context }) => {
+  await signIn(page, "tessa");
+  await page.goto("/account");
+  await scriptsReady(page);
+  const [current, next] = [page.getByLabel("Current password"), page.getByLabel("New password")];
+  await current.fill("typed-current-passphrase");
+  await next.fill("typed-new-passphrase");
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByText("Could not reach the server.")).toBeVisible();
+  await expect(current).toHaveValue("typed-current-passphrase");
+  await expect(next).toHaveValue("typed-new-passphrase");
+  const html = await page.content();
+  expect(html).toContain("Could not reach the server.");
+  expect(html).not.toContain("typed-current-passphrase");
+  expect(html).not.toContain("typed-new-passphrase");
+});
+
+test("changing the password calls off an unfinished two-factor set-up", async ({ browser, baseURL }) => {
+  const page = await (await browser.newContext({ baseURL: baseURL! })).newPage();
+  await page.goto("/sign-up");
+  await page.getByLabel("Name").fill("Ivo Marsh");
+  await page.getByLabel("Email").fill("ivo@example.com");
+  await page.getByLabel("Password").fill("the first passphrase");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page).toHaveURL(/organizations/);
+  await page.goto("/account");
+  await scriptsReady(page);
+  await page.getByLabel("Your password").fill("the first passphrase");
+  await page.getByRole("button", { name: "Set up" }).click();
+  await expect(page.getByRole("button", { name: "Turn on" })).toBeVisible();
+  await page.getByLabel("Current password").fill("the first passphrase");
+  await page.getByLabel("New password").fill("the second passphrase");
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(notice(page)).toContainText("Password changed.");
+  await expect(page.getByRole("button", { name: "Turn on" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Set up" })).toBeVisible();
 });

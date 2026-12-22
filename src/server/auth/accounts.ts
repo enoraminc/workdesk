@@ -84,7 +84,10 @@ export async function signIn(
 
 type SignedIn = { userId: string; email: string; sessionToken: string };
 
-/** Ends every other session: whoever knew the old password is out. */
+/**
+ * Ends every other session: whoever knew the old password is out. They may also
+ * have started a two-factor set-up, so an unfinished one is forgotten.
+ */
 export async function changePassword(
   db: Database,
   { userId, email, sessionToken }: SignedIn,
@@ -94,7 +97,12 @@ export async function changePassword(
   const passwordHash = await hashPassword(input.newPassword);
   await db.transaction({ userId }, async (tx) => {
     if (!(await lockCredentials(tx, userId, checkedHash))) throw wrongPassword();
-    await tx.execute(sql`UPDATE credentials SET password_hash = ${passwordHash} WHERE user_id = ${userId}`);
+    await tx.execute(
+      sql`UPDATE credentials
+          SET password_hash = ${passwordHash},
+              totp_secret = CASE WHEN totp_confirmed_at IS NOT NULL THEN totp_secret END
+          WHERE user_id = ${userId}`,
+    );
     await deleteOtherSessions(tx, userId, sessionToken);
   });
 }
