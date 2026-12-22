@@ -9,6 +9,9 @@ export async function signIn(page: Page, name: "olivia" | "marcus" | "tessa" | "
   await expect(page.getByRole("heading", { name: "Work orders" })).toBeVisible();
 }
 
+/** The page's own message. Next's development indicator has the role "status" too. */
+export const notice = (page: Page) => page.locator("p[role=status]");
+
 /** Creates a work order and stays on its page. */
 export async function createOrder(page: Page, title: string, location = "") {
   await page.getByRole("link", { name: "New work order" }).click();

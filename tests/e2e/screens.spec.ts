@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
 import { urlFor } from "./database";
-import { createOrder, signIn } from "./people";
+import { createOrder, notice, signIn } from "./people";
 
 test("cancelling asks first, from the keyboard, and is never the suggested step", async ({ page }) => {
   await signIn(page, "marcus");
@@ -16,7 +16,7 @@ test("cancelling asks first, from the keyboard, and is never the suggested step"
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: /^Yes, cancel/ })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("status")).toHaveText("Status is now: cancelled.");
+  await expect(notice(page)).toHaveText("Status is now: cancelled.");
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 });
 
@@ -26,9 +26,9 @@ test("a message never hides the question that comes after it", async ({ page }) 
   await createOrder(page, "Covered");
   await page.getByLabel("Assign to").selectOption({ label: "Tessa Quinn" });
   await page.getByRole("button", { name: "Assign" }).click();
-  await expect(page.getByRole("status")).toHaveText("Assigned to Tessa Quinn.");
+  await expect(notice(page)).toHaveText("Assigned to Tessa Quinn.");
   await page.locator("summary", { hasText: "Cancel work order" }).click();
-  await expect(page.getByRole("status")).toBeEmpty();
+  await expect(notice(page)).toBeEmpty();
 });
 
 test("without JavaScript, signing in and cancelling still work", async ({ browser, baseURL }) => {
@@ -45,10 +45,10 @@ test("removing a person asks first and says who was removed", async ({ page }) =
   await page.getByRole("link", { name: "People" }).click();
   await page.getByLabel("Email").fill("priya@example.com");
   await page.getByRole("button", { name: "Add" }).click();
-  await expect(page.getByRole("status")).toContainText("Added Priya Nair, whose account was created on");
+  await expect(notice(page)).toContainText("Added Priya Nair, whose account was created on");
   await page.locator("summary", { hasText: "Remove Priya Nair" }).click();
   await page.getByRole("button", { name: "Yes, remove Priya Nair" }).click();
-  await expect(page.getByRole("status")).toHaveText("Removed Priya Nair.");
+  await expect(notice(page)).toHaveText("Removed Priya Nair.");
   await expect(page.getByText("priya@example.com")).toBeHidden();
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 });
@@ -64,7 +64,7 @@ test("a lost connection does not lose what was typed", async ({ page, context })
   await expect(note).toHaveValue("Typed in a basement");
   await context.setOffline(false);
   await page.getByRole("button", { name: "Add note" }).click();
-  await expect(page.getByRole("status")).toHaveText("Note added.");
+  await expect(notice(page)).toHaveText("Note added.");
 });
 
 test("on a phone, the longest texts fit and the list starts in the top half", async ({ page }) => {

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createOrder, signIn } from "./people";
+import { createOrder, notice, signIn } from "./people";
 
 test("a work order goes from a manager to a technician to the owner's log", async ({ browser, baseURL }) => {
   const open = async () => (await browser.newContext({ baseURL: baseURL! })).newPage();
@@ -15,7 +15,7 @@ test("a work order goes from a manager to a technician to the owner's log", asyn
   await expect(manager.getByRole("button", { name: "Start work" })).toBeHidden(); // nobody assigned
   await manager.getByLabel("Assign to").selectOption({ label: "Tessa Quinn" });
   await manager.getByRole("button", { name: "Assign" }).click();
-  await expect(manager.getByRole("status")).toHaveText("Assigned to Tessa Quinn.");
+  await expect(notice(manager)).toHaveText("Assigned to Tessa Quinn.");
   await expect(manager.getByRole("link", { name: "Activity" })).toBeHidden();
   expect(problems).toEqual([]); // the 404 below would be reported as one
   const orderUrl = manager.url();
@@ -30,12 +30,12 @@ test("a work order goes from a manager to a technician to the owner's log", asyn
   await expect(technician.getByRole("link", { name: "New work order" })).toBeHidden();
   await technician.getByRole("link", { name: "Gate does not close" }).click();
   await technician.getByRole("button", { name: "Start work" }).click();
-  await expect(technician.getByRole("status")).toHaveText("Status is now: in progress.");
+  await expect(notice(technician)).toHaveText("Status is now: in progress.");
   // The button is gone, so focus moves to the heading instead of being lost.
   await expect(technician.getByRole("heading", { level: 1 })).toBeFocused();
   await technician.getByLabel("Add a note").fill("Hinge was bent. Straightened it.");
   await technician.getByRole("button", { name: "Add note" }).click();
-  await expect(technician.getByRole("status")).toHaveText("Note added.");
+  await expect(notice(technician)).toHaveText("Note added.");
   await expect(technician.getByText("Hinge was bent.")).toBeVisible();
   await expect(technician.getByLabel("Add a note")).toHaveValue("");
   await technician.getByRole("button", { name: "Mark done" }).click();
