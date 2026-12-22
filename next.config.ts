@@ -3,6 +3,9 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
+  // Otherwise `next dev` writes an AGENTS.md into the repository.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   // Loaded from node_modules at run time instead of being bundled.
   serverExternalPackages: ["pg", "@electric-sql/pglite"],
   headers: () =>
