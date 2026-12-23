@@ -86,6 +86,9 @@ a random key in `.data/`, which git ignores.
   way, someone who knows the password can use up the two-factor codes and keep the real user
   out. Limiting only by address would be easier to get around. A real product also needs a
   way back in, such as a link by email.
+- **Someone with an open session and the old password can turn on two-factor first.** If they
+  finish before the owner changes the password, the owner is locked out until an administrator
+  clears the setting. A real product needs recovery codes and an email about the change.
 - **Limits per network address need `TRUSTED_PROXIES`.** Without a trusted proxy the address
   could be made up, so those limits are off, and sign-up is then not limited at all.
 - **An administrator can still rewrite the activity log**, for example by switching triggers
